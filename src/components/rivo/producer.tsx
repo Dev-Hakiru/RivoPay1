@@ -16,10 +16,13 @@ import {
   Bell,
   Check,
   Download,
+  Eye,
+  ExternalLink,
   FileText,
   Gem,
   Layers,
   Link2,
+  Loader2,
   Package,
   Pencil,
   Plug,
@@ -29,8 +32,10 @@ import {
   Search,
   Settings,
   ShoppingCart,
+  Sparkles,
   Trash2,
   TrendingUp,
+  UploadCloud,
   Users,
   X,
 } from 'lucide-react'
@@ -54,11 +59,13 @@ import {
   type OrderFull,
   type OrderRow,
   type Product,
+  type ProofAnalysis,
   type SessionUser,
   type Subscription,
   type SubscriptionPayment,
 } from '@/components/rivo/api'
 import { CATEGORY_OPTIONS, PLANS, PRODUCT_TYPE_OPTIONS, fmtDate, fmtDateTime, kz, planLabel, providerLabel, statusLabel } from '@/lib/rivo'
+import { AiAnalysisPanel, AiVerdictBadge } from '@/components/rivo/ai-panel'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -69,12 +76,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
 
-type Section = 'dashboard' | 'products' | 'sales' | 'customers' | 'bumps' | 'tracking' | 'integrations' | 'subscription' | 'notifications' | 'settings'
+type Section = 'dashboard' | 'products' | 'sales' | 'proofs' | 'customers' | 'bumps' | 'tracking' | 'integrations' | 'subscription' | 'notifications' | 'settings'
 
 const NAV: Array<{ id: Section; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Dashboard', icon: BarChart3 },
   { id: 'products', label: 'Produtos', icon: Package },
   { id: 'sales', label: 'Vendas', icon: ShoppingCart },
+  { id: 'proofs', label: 'Comprovativos', icon: FileText },
   { id: 'customers', label: 'Clientes', icon: Users },
   { id: 'bumps', label: 'Order Bumps', icon: Layers },
   { id: 'tracking', label: 'Tracking', icon: Radar },
@@ -184,6 +192,7 @@ export function ProducerApp({ user, onLogout, initialSection }: { user: SessionU
           {section === 'dashboard' && <DashboardSection onGoTo={(s) => setSection(s as Section)} />}
           {section === 'products' && <ProductsSection />}
           {section === 'sales' && <SalesSection />}
+          {section === 'proofs' && <ProofsSection />}
           {section === 'customers' && <CustomersSection />}
           {section === 'bumps' && <BumpsSection />}
           {section === 'tracking' && <TrackingSection />}
@@ -403,7 +412,122 @@ const emptyProductForm = {
   bannerUrl: null as string | null,
   fileUrl: null as string | null,
   fileName: '' as string | null,
+  checkoutHeadline: '',
+  checkoutSubtext: '',
+  countdownEnabled: true,
+  countdownMinutes: '15',
+  showBumps: true,
+  badgeText: '',
+  guaranteeText: '',
   active: true,
+}
+
+const WIZARD_STEPS = ['Identidade', 'Precos', 'Imagens', 'Entrega', 'Checkout', 'Revisao'] as const
+
+function checkoutUrl(p: { id: string; slug?: string | null }) {
+  if (typeof window === 'undefined') return ''
+  return `${window.location.origin}/?p=${p.slug ?? p.id}`
+}
+
+/* Upload de imagem com drag & drop, preview e remocao. */
+function ImageUploadField({
+  label,
+  value,
+  onChange,
+  hint,
+  maxMb = 5,
+}: {
+  label: string
+  value: string | null
+  onChange: (dataUrl: string | null) => void
+  hint?: string
+  maxMb?: number
+}) {
+  const { toast } = useToast()
+  const [drag, setDrag] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  async function handleFile(file: File) {
+    if (!file.type.startsWith('image/')) {
+      toast({ title: 'Envia uma imagem (JPG, PNG ou WEBP)', variant: 'destructive' })
+      return
+    }
+    if (file.size > maxMb * 1024 * 1024) {
+      toast({ title: `A imagem nao pode exceder ${maxMb} MB`, variant: 'destructive' })
+      return
+    }
+    setBusy(true)
+    try {
+      const url = await fileToDataUrl(file)
+      onChange(url)
+    } catch {
+      toast({ title: 'Nao foi possivel ler a imagem', variant: 'destructive' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <Label>{label}</Label>
+      {value ? (
+        <div className="rounded-lg border border-white/10 bg-black/40 p-2 relative group">
+          <img src={value} alt={label} className="h-28 w-full object-cover rounded-md" />
+          <div className="absolute top-3 right-3 flex gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+            <label className="bg-black/80 border border-white/20 text-zinc-200 text-xs px-2 py-1 rounded cursor-pointer hover:bg-black">
+              Substituir
+              <input
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) void handleFile(f)
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="bg-black/80 border border-red-900 text-red-300 text-xs px-2 py-1 rounded hover:bg-black"
+              onClick={() => onChange(null)}
+            >
+              Remover
+            </button>
+          </div>
+        </div>
+      ) : (
+        <label
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDrag(true)
+          }}
+          onDragLeave={() => setDrag(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDrag(false)
+            const f = e.dataTransfer.files?.[0]
+            if (f) void handleFile(f)
+          }}
+          className={`flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed p-5 cursor-pointer text-center transition-colors ${
+            drag ? 'border-[#ef233c] bg-[#ef233c]/10' : 'border-white/20 hover:border-[#ef233c]'
+          }`}
+        >
+          {busy ? <Loader2 className="w-5 h-5 text-[#ef233c] animate-spin" /> : <UploadCloud className="w-5 h-5 text-[#ef233c]" />}
+          <span className="text-xs text-zinc-400">Arrasta a imagem aqui ou toca para escolher (ate {maxMb} MB)</span>
+          {hint && <span className="text-[10px] text-zinc-600">{hint}</span>}
+          <input
+            type="file"
+            accept="image/*"
+            className="sr-only"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) void handleFile(f)
+            }}
+          />
+        </label>
+      )}
+    </div>
+  )
 }
 
 function ProductsSection() {
@@ -412,6 +536,7 @@ function ProductsSection() {
   const [loading, setLoading] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [form, setForm] = useState({ ...emptyProductForm })
+  const [step, setStep] = useState(1)
   const [saving, setSaving] = useState(false)
 
   async function load() {
@@ -433,6 +558,7 @@ function ProductsSection() {
 
   function openNew() {
     setForm({ ...emptyProductForm })
+    setStep(1)
     setDialogOpen(true)
   }
 
@@ -451,21 +577,27 @@ function ProductsSection() {
       bannerUrl: p.bannerUrl,
       fileUrl: p.fileUrl ?? null,
       fileName: p.fileName ?? null,
+      checkoutHeadline: p.checkoutHeadline ?? '',
+      checkoutSubtext: p.checkoutSubtext ?? '',
+      countdownEnabled: p.countdownEnabled ?? true,
+      countdownMinutes: String(p.countdownMinutes ?? 15),
+      showBumps: p.showBumps ?? true,
+      badgeText: p.badgeText ?? '',
+      guaranteeText: p.guaranteeText ?? '',
       active: p.active,
     })
+    setStep(1)
     setDialogOpen(true)
   }
 
-  async function handleFile(field: 'coverUrl' | 'bannerUrl' | 'fileUrl', file: File) {
-    const limits: Record<string, number> = { coverUrl: 5, bannerUrl: 5, fileUrl: 50 }
-    if (file.size > limits[field] * 1024 * 1024) {
-      toast({ title: `O ficheiro nao pode exceder ${limits[field]} MB`, variant: 'destructive' })
+  async function handleProductFile(file: File) {
+    if (file.size > 50 * 1024 * 1024) {
+      toast({ title: 'O ficheiro nao pode exceder 50 MB', variant: 'destructive' })
       return
     }
     const url = await fileToDataUrl(file)
-    if (field === 'fileUrl') setForm((f) => ({ ...f, fileUrl: url, fileName: file.name }))
-    else setForm((f) => ({ ...f, [field]: url }))
-    toast({ title: 'Ficheiro carregado com seguranca.', description: `${field === 'fileUrl' ? 'Guardado de forma privada. O comprador so recebe acesso depois de aprovar o pagamento.' : ''}` })
+    setForm((f) => ({ ...f, fileUrl: url, fileName: file.name }))
+    toast({ title: 'Ficheiro carregado com seguranca.', description: 'Guardado de forma privada. O comprador so recebe acesso depois de aprovar o pagamento.' })
   }
 
   async function save() {
@@ -484,14 +616,21 @@ function ProductsSection() {
         bannerUrl: form.bannerUrl,
         fileUrl: form.fileUrl,
         fileName: form.fileName,
+        checkoutHeadline: form.checkoutHeadline,
+        checkoutSubtext: form.checkoutSubtext,
+        countdownEnabled: form.countdownEnabled,
+        countdownMinutes: Number(form.countdownMinutes) || 15,
+        showBumps: form.showBumps,
+        badgeText: form.badgeText,
+        guaranteeText: form.guaranteeText,
         active: form.active,
       }
       if (form.id) {
         await apiSend(`/api/products/${form.id}`, 'PATCH', payload)
         toast({ title: 'Produto actualizado' })
       } else {
-        await apiSend('/api/products', 'POST', payload)
-        toast({ title: 'Produto criado', description: 'Partilha o link do checkout com os teus clientes.' })
+        const res = await apiSend<{ ok: boolean; product: Product }>('/api/products', 'POST', payload)
+        toast({ title: 'Produto publicado', description: `Link do checkout: ${checkoutUrl(res.product)}` })
       }
       setDialogOpen(false)
       await load()
@@ -514,7 +653,7 @@ function ProductsSection() {
   }
 
   function copyCheckoutLink(p: Product) {
-    const url = `${window.location.origin}/?p=${p.id}`
+    const url = checkoutUrl(p)
     void navigator.clipboard
       .writeText(url)
       .then(() => toast({ title: 'Link do checkout copiado.', description: url }))
@@ -578,6 +717,9 @@ function ProductsSection() {
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <Switch checked={p.active} onCheckedChange={() => void toggleActive(p)} aria-label="Activar produto" />
+                <Button variant="ghost" size="icon" className="text-zinc-400 hover:text-white" onClick={() => window.open(checkoutUrl(p), '_blank')} aria-label="Abrir checkout">
+                  <Eye className="w-4 h-4" />
+                </Button>
                 <Button variant="ghost" size="icon" className="text-zinc-400 hover:text-white" onClick={() => copyCheckoutLink(p)} aria-label="Copiar link do checkout">
                   <Link2 className="w-4 h-4" />
                 </Button>
@@ -594,96 +736,264 @@ function ProductsSection() {
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="bg-black border-white/10 text-white max-w-2xl max-h-[85vh] overflow-y-auto thin-scroll">
+        <DialogContent className="bg-black border-white/10 text-white max-w-3xl max-h-[88vh] overflow-y-auto thin-scroll">
           <DialogHeader>
             <DialogTitle className="font-manrope">{form.id ? 'Editar produto' : 'Novo produto'}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label>Titulo *</Label>
-                <Input className="bg-white/5 border-white/10" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Ex.: Curso de vendas pelo WhatsApp" />
-              </div>
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label>Headline do checkout (opcional)</Label>
-                <Input className="bg-white/5 border-white/10" value={form.headline} onChange={(e) => setForm({ ...form, headline: e.target.value })} />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Categoria</Label>
-                <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
-                  <SelectTrigger className="bg-white/5 border-white/10 text-white"><SelectValue /></SelectTrigger>
-                  <SelectContent className="bg-black border-white/10 text-white">
-                    {CATEGORY_OPTIONS.map((c) => (
-                      <SelectItem key={c} value={c}>{c}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Tipo</Label>
-                <Select value={form.productType} onValueChange={(v) => setForm({ ...form, productType: v })}>
-                  <SelectTrigger className="bg-white/5 border-white/10 text-white"><SelectValue /></SelectTrigger>
-                  <SelectContent className="bg-black border-white/10 text-white">
-                    {PRODUCT_TYPE_OPTIONS.map((t) => (
-                      <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Preco (Kz) *</Label>
-                <Input type="number" className="bg-white/5 border-white/10" value={form.priceKz} onChange={(e) => setForm({ ...form, priceKz: e.target.value })} placeholder="7500" />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Preco promocional (Kz)</Label>
-                <Input type="number" className="bg-white/5 border-white/10" value={form.promoPriceKz} onChange={(e) => setForm({ ...form, promoPriceKz: e.target.value })} placeholder="5000" />
-              </div>
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label>Descricao</Label>
-                <Textarea className="bg-white/5 border-white/10 min-h-20" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-              </div>
 
-              <div className="space-y-1.5">
-                <Label>Capa (JPG, PNG ou WEBP ate 5 MB)</Label>
-                <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-white/20 p-3 cursor-pointer hover:border-[#ef233c] transition-colors text-sm text-zinc-400">
-                  {form.coverUrl ? 'Substituir capa' : 'Carregar capa'}
-                  <input type="file" accept="image/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleFile('coverUrl', f) }} />
-                </label>
-                {form.coverUrl && <p className="text-[11px] text-zinc-600">Aparece no catalogo e no checkout.</p>}
-              </div>
-              <div className="space-y-1.5">
-                <Label>Banner do checkout (16:5, ate 5 MB)</Label>
-                <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-white/20 p-3 cursor-pointer hover:border-[#ef233c] transition-colors text-sm text-zinc-400">
-                  {form.bannerUrl ? 'Substituir banner' : 'Carregar banner'}
-                  <input type="file" accept="image/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleFile('bannerUrl', f) }} />
-                </label>
-                {form.bannerUrl && <p className="text-[11px] text-zinc-600">Aparece no topo do checkout deste produto.</p>}
-              </div>
+          {/* Progresso do assistente */}
+          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto thin-scroll pb-1">
+            {WIZARD_STEPS.map((label, i) => {
+              const n = i + 1
+              const done = n < step
+              const current = n === step
+              return (
+                <div key={label} className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => done && setStep(n)}
+                    className={`flex items-center gap-1.5 ${done ? 'cursor-pointer' : 'cursor-default'}`}
+                  >
+                    <span
+                      className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold border ${
+                        current
+                          ? 'bg-[#ef233c] border-[#ef233c] text-white'
+                          : done
+                            ? 'bg-[#ef233c]/20 border-[#ef233c]/50 text-red-200'
+                            : 'border-white/15 text-zinc-600'
+                      }`}
+                    >
+                      {done ? <Check className="w-3 h-3" /> : n}
+                    </span>
+                    <span className={`text-[11px] whitespace-nowrap ${current ? 'text-white font-semibold' : done ? 'text-zinc-300' : 'text-zinc-600'}`}>
+                      {label}
+                    </span>
+                  </button>
+                  {n < WIZARD_STEPS.length && <span className="w-4 h-px bg-white/10" />}
+                </div>
+              )
+            })}
+          </div>
 
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label>Ficheiro do produto (ebook PDF, ZIP, EPUB — ate 50 MB)</Label>
-                <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-white/20 p-3 cursor-pointer hover:border-[#ef233c] transition-colors text-sm text-zinc-400">
-                  {form.fileUrl ? `Substituir ficheiro` : 'Carregar ficheiro privado'}
-                  <input type="file" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleFile('fileUrl', f) }} />
-                </label>
-                {form.fileName && <p className="text-[11px] text-zinc-500">Ficheiro: {form.fileName}</p>}
-                <p className="text-[11px] text-zinc-600">Guardado de forma privada. O comprador so recebe acesso depois de aprovares o pagamento.</p>
+          <div className="min-h-[320px]">
+            {step === 1 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label>Titulo *</Label>
+                  <Input className="bg-white/5 border-white/10" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Ex.: Curso de vendas pelo WhatsApp" />
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label>Headline do catalogo (opcional)</Label>
+                  <Input className="bg-white/5 border-white/10" value={form.headline} onChange={(e) => setForm({ ...form, headline: e.target.value })} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Categoria</Label>
+                  <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
+                    <SelectTrigger className="bg-white/5 border-white/10 text-white"><SelectValue /></SelectTrigger>
+                    <SelectContent className="bg-black border-white/10 text-white">
+                      {CATEGORY_OPTIONS.map((c) => (
+                        <SelectItem key={c} value={c}>{c}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Tipo</Label>
+                  <Select value={form.productType} onValueChange={(v) => setForm({ ...form, productType: v })}>
+                    <SelectTrigger className="bg-white/5 border-white/10 text-white"><SelectValue /></SelectTrigger>
+                    <SelectContent className="bg-black border-white/10 text-white">
+                      {PRODUCT_TYPE_OPTIONS.map((t) => (
+                        <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label>Descricao</Label>
+                  <Textarea className="bg-white/5 border-white/10 min-h-24" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                </div>
+                <div className="flex items-center justify-between sm:col-span-2">
+                  <Label>Produto activo (visivel no catalogo)</Label>
+                  <Switch checked={form.active} onCheckedChange={(v) => setForm({ ...form, active: v })} />
+                </div>
               </div>
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label>Ou ligacao externa de entrega (HTTPS, opcional)</Label>
-                <Input className="bg-white/5 border-white/10" value={form.deliveryLink} onChange={(e) => setForm({ ...form, deliveryLink: e.target.value })} placeholder="https://drive.google.com/..." />
-                <p className="text-[11px] text-zinc-600">Alternativa ao ficheiro: Google Drive, area de membros, etc. So e revelada apos aprovacao.</p>
-              </div>
+            )}
 
-              <div className="flex items-center justify-between sm:col-span-2">
-                <Label>Produto activo (visivel no catalogo)</Label>
-                <Switch checked={form.active} onCheckedChange={(v) => setForm({ ...form, active: v })} />
+            {step === 2 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label>Preco (Kz) *</Label>
+                  <Input type="number" className="bg-white/5 border-white/10" value={form.priceKz} onChange={(e) => setForm({ ...form, priceKz: e.target.value })} placeholder="7500" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Preco promocional (Kz, opcional)</Label>
+                  <Input type="number" className="bg-white/5 border-white/10" value={form.promoPriceKz} onChange={(e) => setForm({ ...form, promoPriceKz: e.target.value })} placeholder="5000" />
+                  <p className="text-[11px] text-zinc-600">Se definido, o checkout usa este preco e mostra o antigo riscado.</p>
+                </div>
               </div>
-            </div>
+            )}
 
-            <Button className="w-full bg-[#ef233c] hover:bg-red-700 text-white" disabled={saving} onClick={save}>
-              {saving ? 'A guardar...' : form.id ? 'Guardar alteracoes' : 'Publicar produto'}
+            {step === 3 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <ImageUploadField
+                  label="Capa do produto"
+                  value={form.coverUrl}
+                  onChange={(url) => setForm((f) => ({ ...f, coverUrl: url }))}
+                  hint="Aparece no catalogo e no checkout"
+                  maxMb={5}
+                />
+                <ImageUploadField
+                  label="Banner do checkout"
+                  value={form.bannerUrl}
+                  onChange={(url) => setForm((f) => ({ ...f, bannerUrl: url }))}
+                  hint="Aparece no topo do checkout deste produto"
+                  maxMb={5}
+                />
+              </div>
+            )}
+
+            {step === 4 && (
+              <div className="grid grid-cols-1 gap-4">
+                <div className="space-y-1.5">
+                  <Label>Ficheiro do produto (ebook PDF, ZIP, EPUB — ate 50 MB)</Label>
+                  {form.fileUrl ? (
+                    <div className="rounded-lg border border-white/10 bg-black/40 p-3 flex items-center justify-between">
+                      <p className="text-sm text-zinc-300 truncate pr-3">{form.fileName ?? 'ficheiro carregado'}</p>
+                      <div className="flex gap-1.5 shrink-0">
+                        <label className="bg-white/5 border border-white/20 text-zinc-200 text-xs px-2 py-1 rounded cursor-pointer hover:bg-white/10">
+                          Substituir
+                          <input type="file" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleProductFile(f) }} />
+                        </label>
+                        <button
+                          className="bg-white/5 border border-red-900 text-red-300 text-xs px-2 py-1 rounded hover:bg-white/10"
+                          onClick={() => setForm((f) => ({ ...f, fileUrl: null, fileName: null }))}
+                        >
+                          Remover
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <label className="flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-white/20 p-6 cursor-pointer hover:border-[#ef233c] transition-colors text-center">
+                      <UploadCloud className="w-6 h-6 text-[#ef233c]" />
+                      <span className="text-sm text-zinc-400">Toca para carregar o ficheiro privado de entrega</span>
+                      <input type="file" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleProductFile(f) }} />
+                    </label>
+                  )}
+                  <p className="text-[11px] text-zinc-600">Guardado de forma privada. O comprador so recebe acesso depois de aprovares o pagamento.</p>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Ou ligacao externa de entrega (HTTPS, opcional)</Label>
+                  <Input className="bg-white/5 border-white/10" value={form.deliveryLink} onChange={(e) => setForm({ ...form, deliveryLink: e.target.value })} placeholder="https://drive.google.com/..." />
+                  <p className="text-[11px] text-zinc-600">Alternativa ao ficheiro: Google Drive, area de membros, etc. So e revelada apos aprovacao.</p>
+                </div>
+              </div>
+            )}
+
+            {step === 5 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label>Headline exclusiva do checkout (opcional)</Label>
+                  <Input className="bg-white/5 border-white/10" value={form.checkoutHeadline} onChange={(e) => setForm({ ...form, checkoutHeadline: e.target.value })} placeholder="Ex.: Ultimas vagas com desconto" />
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label>Frase de apoio no checkout (opcional)</Label>
+                  <Input className="bg-white/5 border-white/10" value={form.checkoutSubtext} onChange={(e) => setForm({ ...form, checkoutSubtext: e.target.value })} placeholder="Ex.: Acesso imediato apos aprovacao do pagamento" />
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4 sm:col-span-2 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <Label>Countdown no checkout</Label>
+                      <p className="text-[11px] text-zinc-600">Barra de tempo para criar urgencia na pagina de pagamento.</p>
+                    </div>
+                    <Switch checked={form.countdownEnabled} onCheckedChange={(v) => setForm({ ...form, countdownEnabled: v })} />
+                  </div>
+                  {form.countdownEnabled && (
+                    <div className="flex items-center gap-3">
+                      <Label className="shrink-0">Duracao (minutos)</Label>
+                      <Input type="number" className="bg-white/5 border-white/10 w-28" value={form.countdownMinutes} onChange={(e) => setForm({ ...form, countdownMinutes: e.target.value })} />
+                      <span className="text-[11px] text-zinc-600">3 a 180 minutos</span>
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.02] p-4 sm:col-span-2">
+                  <div>
+                    <Label>Mostrar order bumps no checkout</Label>
+                    <p className="text-[11px] text-zinc-600">As ofertas complementares ficam visiveis antes do pagamento.</p>
+                  </div>
+                  <Switch checked={form.showBumps} onCheckedChange={(v) => setForm({ ...form, showBumps: v })} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Texto do selo de confianca (opcional)</Label>
+                  <Input className="bg-white/5 border-white/10" value={form.badgeText} onChange={(e) => setForm({ ...form, badgeText: e.target.value })} placeholder="Ex.: 7 dias de garantia incondicional" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Texto de garantia (opcional)</Label>
+                  <Input className="bg-white/5 border-white/10" value={form.guaranteeText} onChange={(e) => setForm({ ...form, guaranteeText: e.target.value })} placeholder="Ex.: Suporte por WhatsApp durante 30 dias" />
+                </div>
+              </div>
+            )}
+
+            {step === 6 && (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                  <p><span className="text-zinc-500 text-xs block">Titulo</span>{form.title || '-'}</p>
+                  <p><span className="text-zinc-500 text-xs block">Preco</span>{kz(Number(form.priceKz) || 0)}{form.promoPriceKz ? <span className="text-zinc-600 line-through ml-2">{kz(Number(form.promoPriceKz))}</span> : null}</p>
+                  <p><span className="text-zinc-500 text-xs block">Imagens</span>{form.coverUrl ? 'capa ok' : 'sem capa'} &middot; {form.bannerUrl ? 'banner ok' : 'sem banner'}</p>
+                  <p><span className="text-zinc-500 text-xs block">Entrega</span>{form.fileUrl ? (form.fileName ?? 'ficheiro') : form.deliveryLink ? 'link externo' : 'nenhuma definida'}</p>
+                  <p><span className="text-zinc-500 text-xs block">Checkout</span>{form.checkoutHeadline ? 'headline propria' : 'headline padrao'} &middot; countdown {form.countdownEnabled ? `${form.countdownMinutes} min` : 'desligado'} &middot; bumps {form.showBumps ? 'visiveis' : 'escondidos'}</p>
+                  <p><span className="text-zinc-500 text-xs block">Estado</span>{form.active ? 'activo no catalogo' : 'inactivo'}</p>
+                </div>
+                {form.id && (() => {
+                  const current = products.find((p) => p.id === form.id)
+                  return current ? (
+                    <div className="rounded-xl border border-[#ef233c]/40 bg-[#ef233c]/[0.06] p-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs uppercase tracking-widest text-zinc-500">Link do checkout</p>
+                        <p className="text-sm text-white truncate font-mono">{checkoutUrl(current)}</p>
+                      </div>
+                      <div className="flex gap-1.5 shrink-0">
+                        <Button size="sm" variant="outline" className="border-white/15 bg-white/5 text-zinc-200" onClick={() => window.open(checkoutUrl(current), '_blank')}>
+                          <Eye className="w-3.5 h-3.5 mr-1" /> Abrir
+                        </Button>
+                        <Button size="sm" className="bg-[#ef233c] hover:bg-red-700 text-white" onClick={() => copyCheckoutLink(current)}>
+                          <Link2 className="w-3.5 h-3.5 mr-1" /> Copiar
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null
+                })()}
+                {!form.id && (
+                  <p className="text-xs text-zinc-500">Ao publicar, a RIVO gera automaticamente um link curto e bonito (ex.: /?p=2QnFf8T5) para partilhares em campanhas.</p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
+            <Button variant="outline" className="border-white/15 bg-white/5 text-zinc-300" disabled={step === 1} onClick={() => setStep((s) => Math.max(1, s - 1))}>
+              Voltar
             </Button>
+            {step < WIZARD_STEPS.length ? (
+              <Button
+                className="bg-[#ef233c] hover:bg-red-700 text-white"
+                onClick={() => {
+                  if (step === 1 && form.title.trim().length < 3) {
+                    toast({ title: 'Define o titulo do produto (minimo 3 caracteres)', variant: 'destructive' })
+                    return
+                  }
+                  if (step === 2 && (!Number(form.priceKz) || Number(form.priceKz) <= 0)) {
+                    toast({ title: 'Define um preco maior que zero', variant: 'destructive' })
+                    return
+                  }
+                  setStep((s) => Math.min(WIZARD_STEPS.length, s + 1))
+                }}
+              >
+                Continuar
+              </Button>
+            ) : (
+              <Button className="bg-[#ef233c] hover:bg-red-700 text-white" disabled={saving} onClick={save}>
+                {saving ? 'A guardar...' : form.id ? 'Guardar alteracoes' : 'Publicar produto'}
+              </Button>
+            )}
           </div>
         </DialogContent>
       </Dialog>
@@ -883,6 +1193,10 @@ function SalesSection() {
                   </div>
                 )}
 
+                {detail.proofUrl && detail.proofUrl.startsWith('data:image') && (
+                  <AiAnalysisPanel order={detail} onChanged={() => void openDetail(detail.id)} />
+                )}
+
                 {detail.proofUrl && (
                   <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
                     <p className="text-xs uppercase tracking-widest text-zinc-500 mb-2 font-manrope">
@@ -925,6 +1239,193 @@ function SalesSection() {
                     </Button>
                   )}
                 </div>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+/* ================= Comprovativos (analise IA) ================= */
+
+function ProofsSection() {
+  const { toast } = useToast()
+  const [orders, setOrders] = useState<OrderRow[]>([])
+  const [loading, setLoading] = useState(true)
+  const [statusFilter, setStatusFilter] = useState('PROOF_SENT')
+  const [detail, setDetail] = useState<OrderFull | null>(null)
+  const [rejectReason, setRejectReason] = useState('')
+  const [acting, setActing] = useState(false)
+
+  async function load() {
+    setLoading(true)
+    try {
+      const params = new URLSearchParams({ days: '0' })
+      if (statusFilter !== 'all') params.set('status', statusFilter)
+      const data = await apiGet<{ orders: OrderRow[] }>(`/api/orders?${params.toString()}`)
+      setOrders(data.orders.filter((o) => statusFilter === 'all' ? true : true))
+    } catch (e) {
+      toast({ title: 'Erro ao carregar comprovativos', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void load()
+  }, [statusFilter])
+
+  async function openDetail(id: string) {
+    try {
+      const data = await apiGet<{ order: OrderFull }>(`/api/orders/${id}`)
+      setDetail(data.order)
+      setRejectReason('')
+    } catch {
+      toast({ title: 'Erro ao abrir encomenda', variant: 'destructive' })
+    }
+  }
+
+  async function act(action: 'approve' | 'reject') {
+    if (!detail) return
+    setActing(true)
+    try {
+      await apiSend(`/api/orders/${detail.id}`, 'PATCH', { action, reason: rejectReason })
+      toast({
+        title: action === 'approve' ? 'Pagamento confirmado.' : 'Pagamento recusado.',
+        description: action === 'approve' ? 'Webhooks, Meta e UTMify disparados automaticamente.' : undefined,
+      })
+      setDetail(null)
+      await load()
+    } catch (e) {
+      toast({ title: 'Erro', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setActing(false)
+    }
+  }
+
+  const verdictBadge = (v: string | null | undefined) => {
+    if (!v) return null
+    return <AiVerdictBadge verdict={v} />
+  }
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-2xl font-bold font-manrope text-white">Comprovativos</h2>
+        <p className="text-sm text-zinc-500">
+          Analisa os comprovativos enviados pelos compradores com ajuda da IA e aprova as vendas com um toque.
+        </p>
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-3">
+        <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <SelectTrigger className="w-full sm:w-56 bg-white/5 border-white/10 text-white"><SelectValue /></SelectTrigger>
+          <SelectContent className="bg-black border-white/10 text-white">
+            <SelectItem value="PROOF_SENT">Aguardam analise</SelectItem>
+            <SelectItem value="APPROVED">Aprovados</SelectItem>
+            <SelectItem value="REJECTED">Recusados</SelectItem>
+            <SelectItem value="all">Todos</SelectItem>
+          </SelectContent>
+        </Select>
+        <Button variant="outline" size="icon" className="border-white/10 bg-white/5 text-zinc-300" onClick={() => void load()} aria-label="Actualizar">
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+        </Button>
+      </div>
+
+      {loading ? (
+        <p className="text-sm text-zinc-500">A carregar comprovativos...</p>
+      ) : orders.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-white/15 p-12 text-center">
+          <FileText className="w-10 h-10 text-zinc-700 mx-auto mb-3" />
+          <p className="text-zinc-400 font-medium">Sem comprovativos neste filtro</p>
+          <p className="text-sm text-zinc-600 mt-1">Assim que os compradores enviarem comprovativos, aparecem aqui para analise.</p>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[34rem] overflow-y-auto thin-scroll">
+          {orders.map((o) => (
+            <button
+              key={o.id}
+              onClick={() => void openDetail(o.id)}
+              className="w-full flex items-center gap-3 p-4 border-b border-white/5 last:border-0 text-left hover:bg-white/[0.03] transition-colors"
+            >
+              <span className="text-xs text-zinc-600 font-mono w-14 shrink-0">#{o.number}</span>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm text-white font-medium truncate">{o.productTitle}</p>
+                <p className="text-xs text-zinc-500 truncate">{o.buyerName} &middot; {o.buyerEmail}</p>
+              </div>
+              <span className="text-sm text-white font-semibold font-manrope whitespace-nowrap">{kz(o.totalKz)}</span>
+              {verdictBadge(o.aiVerdict)}
+              <StatusBadge status={o.status} />
+              <span className="text-xs text-zinc-600 whitespace-nowrap hidden sm:block">{fmtDate(o.createdAt)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <Dialog open={Boolean(detail)} onOpenChange={(v) => !v && setDetail(null)}>
+        <DialogContent className="bg-black border-white/10 text-white max-w-xl max-h-[88vh] overflow-y-auto thin-scroll">
+          {detail && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="font-manrope flex items-center gap-3">
+                  Encomenda #{detail.number} <StatusBadge status={detail.status} />
+                </DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4 text-sm">
+                <div className="grid grid-cols-2 gap-3 text-zinc-300">
+                  <div><p className="text-zinc-600 text-xs">Produto</p>{detail.productTitle ?? ''}</div>
+                  <div><p className="text-zinc-600 text-xs">Total</p><span className="font-bold text-white font-manrope">{kz(detail.totalKz)}</span></div>
+                  <div><p className="text-zinc-600 text-xs">Comprador</p>{detail.buyerName}</div>
+                  <div><p className="text-zinc-600 text-xs">Email / Telefone</p>{detail.buyerEmail} {detail.buyerPhone ? ` / ${detail.buyerPhone}` : ''}</div>
+                  <div><p className="text-zinc-600 text-xs">Metodo</p>{providerLabel(detail.provider)}</div>
+                  <div><p className="text-zinc-600 text-xs">Pagamento</p>Ent. {detail.entity} / Ref. {detail.reference}</div>
+                </div>
+
+                {detail.proofUrl && detail.proofUrl.startsWith('data:image') && (
+                  <AiAnalysisPanel order={detail} onChanged={() => void openDetail(detail.id)} />
+                )}
+
+                {detail.proofUrl && (
+                  <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                    <p className="text-xs uppercase tracking-widest text-zinc-500 mb-2 font-manrope">
+                      Comprovativo {detail.proofName ? `(${detail.proofName})` : ''}
+                    </p>
+                    {detail.proofUrl.startsWith('data:image') ? (
+                      <img src={detail.proofUrl} alt="Comprovativo de pagamento" className="max-h-72 rounded-lg border border-white/10" />
+                    ) : (
+                      <a href={detail.proofUrl} target="_blank" rel="noopener noreferrer" className="text-[#ef233c] underline underline-offset-4 text-sm">
+                        Abrir comprovativo (PDF)
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {detail.rejectReason && (
+                  <div className="rounded-lg border border-red-900 bg-red-950/40 p-3 text-red-200 text-xs">
+                    Motivo da recusa: {detail.rejectReason}
+                  </div>
+                )}
+
+                {(detail.status === 'PROOF_SENT' || detail.status === 'PENDING' || detail.status === 'REJECTED') && (
+                  <div className="space-y-2 pt-2 border-t border-white/10">
+                    <Input
+                      className="bg-white/5 border-white/10"
+                      placeholder="Motivo (apenas ao recusar)"
+                      value={rejectReason}
+                      onChange={(e) => setRejectReason(e.target.value)}
+                    />
+                    <div className="flex gap-2">
+                      <Button className="flex-1 bg-[#ef233c] hover:bg-red-700 text-white" disabled={acting} onClick={() => void act('approve')}>
+                        <Check className="w-4 h-4 mr-1" /> Aprovar venda
+                      </Button>
+                      <Button className="flex-1 border border-white/15 bg-white/5 hover:bg-white/10 text-zinc-300" disabled={acting} onClick={() => void act('reject')}>
+                        <X className="w-4 h-4 mr-1" /> Recusar
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           )}
