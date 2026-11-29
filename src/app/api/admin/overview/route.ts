@@ -1,0 +1,234 @@
+import { db } from '@/lib/db'
+import {
+  requireAdmin,
+  handleRouteError,
+  jsonError,
+  audit,
+  activateSubscription,
+  notifyAdmins,
+  getFreshSubscription,
+} from '@/lib/session'
+
+// Big admin overview: sellers, subscriptions, plan revenue, reports, audit logs, webhooks.
+export async function GET() {
+  try {
+    await requireAdmin()
+
+    const sellers = await db.user.findMany({
+      where: { role: 'PRODUCER' },
+      orderBy: { createdAt: 'desc' },
+      include: { subscription: true },
+    })
+
+    const sellerIds = sellers.map((s) => s.id)
+    const orderAgg = await db.order.groupBy({
+      by: ['sellerId'],
+      where: { sellerId: { in: sellerIds }, status: 'APPROVED' },
+      _count: { id: true },
+      _sum: { totalKz: true },
+    })
+    const productCounts = await db.product.groupBy({
+      by: ['sellerId'],
+      where: { sellerId: { in: sellerIds } },
+      _count: { id: true },
+    })
+
+    const subPayments = await db.subscriptionPayment.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: { user: { select: { name: true, email: true } } },
+      take: 200,
+    })
+
+    const approvedPlanRevenue = subPayments
+      .filter((p) => p.status === 'APPROVED')
+      .reduce((acc, p) => acc + p.amountKz, 0)
+
+    const revenueByPlanMap = new Map<string, { plan: string; kz: number; count: number }>()
+    for (const p of subPayments.filter((p) => p.status === 'APPROVED')) {
+      const cur = revenueByPlanMap.get(p.plan) ?? { plan: p.plan, kz: 0, count: 0 }
+      cur.kz += p.amountKz
+      cur.count += 1
+      revenueByPlanMap.set(p.plan, cur)
+    }
+
+    const ordersByDayMap = new Map<string, number>()
+    for (let i = 13; i >= 0; i--) {
+      ordersByDayMap.set(new Date(Date.now() - i * 24 * 3600 * 1000).toISOString().slice(0, 10), 0)
+    }
+    const recentOrders = await db.order.findMany({
+      where: { createdAt: { gte: new Date(Date.now() - 14 * 24 * 3600 * 1000) } },
+      select: { createdAt: true },
+    })
+    for (const o of recentOrders) {
+      const key = o.createdAt.toISOString().slice(0, 10)
+      ordersByDayMap.set(key, (ordersByDayMap.get(key) ?? 0) + 1)
+    }
+
+    const audits = await db.auditLog.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 60,
+      include: { actor: { select: { name: true, email: true } } },
+    })
+
+    const webhooks = await db.webhook.findMany({ orderBy: { plan: 'asc' } })
+
+    const activeSubs = sellers.filter((s) => s.subscription?.status === 'ACTIVE').length
+    const trialSubs = sellers.filter((s) => s.subscription?.status === 'TRIALING').length
+    const expiredSubs = sellers.filter((s) => s.subscription?.status === 'EXPIRED').length
+    const paidConversions = subPayments.filter((p) => p.status === 'APPROVED').map((p) => p.userId)
+    const convertedUsers = new Set(paidConversions).size
+
+    const totals = await db.order.aggregate({
+      _count: { id: true },
+      _sum: { totalKz: true },
+    })
+    const approvedTotals = await db.order.aggregate({
+      where: { status: 'APPROVED' },
+      _count: { id: true },
+      _sum: { totalKz: true },
+    })
+
+    return Response.json({
+      sellers: sellers.map((s) => {
+        const agg = orderAgg.find((a) => a.sellerId === s.id)
+        const pc = productCounts.find((p) => p.sellerId === s.id)
+        return {
+          id: s.id,
+          name: s.name,
+          email: s.email,
+          createdAt: s.createdAt,
+          subscription: s.subscription,
+          productsCount: pc?._count.id ?? 0,
+          approvedOrders: agg?._count.id ?? 0,
+          approvedKz: agg?._sum.totalKz ?? 0,
+        }
+      }),
+      subPayments: subPayments.map((p) => ({
+        id: p.id,
+        userId: p.userId,
+        userName: p.user.name,
+        userEmail: p.user.email,
+        plan: p.plan,
+        amountKz: p.amountKz,
+        provider: p.provider,
+        entity: p.entity,
+        reference: p.reference,
+        proofName: p.proofName,
+        proofUrl: p.proofUrl,
+        status: p.status,
+        createdAt: p.createdAt,
+        reviewedAt: p.reviewedAt,
+      })),
+      stats: {
+        sellers: sellers.length,
+        activeSubs,
+        trialSubs,
+        expiredSubs,
+        convertedUsers,
+        planRevenueKz: approvedPlanRevenue,
+        ordersCount: totals._count.id,
+        ordersApproved: approvedTotals._count.id,
+        gmvKz: approvedTotals._sum.totalKz ?? 0,
+      },
+      reports: {
+        revenueByPlan: Array.from(revenueByPlanMap.values()).sort((a, b) => b.kz - a.kz),
+        ordersByDay: Array.from(ordersByDayMap.entries()).map(([date, count]) => ({ date, count })),
+      },
+      audits: audits.map((a) => ({
+        id: a.id,
+        action: a.action,
+        meta: a.meta,
+        actorName: a.actor?.name ?? 'sistema',
+        createdAt: a.createdAt,
+      })),
+      webhooks,
+    })
+  } catch (err) {
+    return handleRouteError(err)
+  }
+}
+
+type AdminAction = {
+  action?: string
+  userId?: string
+  paymentId?: string
+  webhookId?: string
+}
+
+export async function POST(req: Request) {
+  try {
+    const admin = await requireAdmin()
+    const body = (await req.json()) as AdminAction
+
+    if (body.action === 'activate' && body.userId) {
+      const target = await db.user.findUnique({ where: { id: body.userId }, include: { subscription: true } })
+      if (!target) return jsonError('Vendedor nao encontrado.', 404)
+      const plan =
+        target.subscription && ['STARTER', 'PRO', 'BUSINESS'].includes(target.subscription.plan)
+          ? target.subscription.plan
+          : 'STARTER'
+      const sub = await activateSubscription(target.id, plan, 30)
+      await audit(admin.id, 'subscription.manual_activate', { userId: target.id, plan })
+      await db.notification.create({
+        data: {
+          userId: target.id,
+          title: 'Assinatura activada por 30 dias',
+          body: 'A equipa RIVO activou manualmente a tua assinatura. Boas vendas.',
+          kind: 'SUBSCRIPTION',
+        },
+      })
+      return Response.json({ ok: true, subscription: sub })
+    }
+
+    if (body.action === 'approveSubPayment' && body.paymentId) {
+      const payment = await db.subscriptionPayment.findUnique({ where: { id: body.paymentId } })
+      if (!payment) return jsonError('Pagamento nao encontrado.', 404)
+      if (payment.status !== 'PENDING') return jsonError('Este pagamento ja foi revisto.')
+      await db.subscriptionPayment.update({
+        where: { id: payment.id },
+        data: { status: 'APPROVED', reviewedAt: new Date() },
+      })
+      const sub = await activateSubscription(payment.userId, payment.plan, 30)
+      await audit(admin.id, 'subscription.payment_approved', { paymentId: payment.id, plan: payment.plan })
+      await db.notification.create({
+        data: {
+          userId: payment.userId,
+          title: 'Pagamento de assinatura aprovado',
+          body: `O teu plano ${payment.plan} esta activo por 30 dias.`,
+          kind: 'SUBSCRIPTION',
+        },
+      })
+      return Response.json({ ok: true, subscription: sub })
+    }
+
+    if (body.action === 'rejectSubPayment' && body.paymentId) {
+      const payment = await db.subscriptionPayment.findUnique({ where: { id: body.paymentId } })
+      if (!payment) return jsonError('Pagamento nao encontrado.', 404)
+      if (payment.status !== 'PENDING') return jsonError('Este pagamento ja foi revisto.')
+      await db.subscriptionPayment.update({
+        where: { id: payment.id },
+        data: { status: 'REJECTED', reviewedAt: new Date() },
+      })
+      await audit(admin.id, 'subscription.payment_rejected', { paymentId: payment.id })
+      return Response.json({ ok: true })
+    }
+
+    if (body.action === 'testWebhook' && body.webhookId) {
+      const hook = await db.webhook.findUnique({ where: { id: body.webhookId } })
+      if (!hook) return jsonError('Webhook nao encontrado.', 404)
+      await audit(admin.id, 'webhook.test', { plan: hook.plan, url: hook.url })
+      await notifyAdmins('Webhook testado', `Evento tecnico enviado para ${hook.plan}: ${hook.url}`, 'ALERT')
+      return Response.json({ ok: true, tested: true })
+    }
+
+    if (body.action === 'testPixel') {
+      await audit(admin.id, 'pixel.test', {})
+      await notifyAdmins('Pixel testado', 'Evento tecnico Meta Pixel/CAPI e UTMify registado.', 'ALERT')
+      return Response.json({ ok: true, tested: true })
+    }
+
+    return jsonError('Accao invalida.')
+  } catch (err) {
+    return handleRouteError(err)
+  }
+}

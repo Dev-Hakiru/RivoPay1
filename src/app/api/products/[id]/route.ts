@@ -1,230 +1,117 @@
-import { NextRequest } from "next/server";
-import { db, requireAuth } from "@/lib/auth";
-import { err, ok, featureGuard } from "@/lib/api";
-import { bool, num, optStr, readJson, str } from "@/lib/body";
+import { db } from '@/lib/db'
+import { requireUser, handleRouteError, jsonError } from '@/lib/session'
 
-interface LessonInput {
-  title?: unknown;
-  content?: unknown;
-  type?: unknown;
-}
+type Ctx = { params: Promise<{ id: string }> }
 
-interface ModuleInput {
-  title?: unknown;
-  lessons?: unknown;
-}
-
-const PRODUCT_INCLUDE = {
-  bumps: { orderBy: { createdAt: "asc" as const } },
-  modules: {
-    orderBy: { order: "asc" as const },
-    include: { lessons: { orderBy: { order: "asc" as const } } },
-  },
-};
-
-// Valida e serializa a configuração de personalização do checkout (JSON)
-function parseCheckoutConfig(value: unknown): string | null | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") return undefined;
-  const t = value.trim();
-  if (t === "") return null;
+// Public: checkout page fetches product + bumps + seller info.
+export async function GET(_req: Request, { params }: Ctx) {
   try {
-    JSON.parse(t);
-    return t;
-  } catch {
-    return undefined;
+    const { id } = await params
+    const product = await db.product.findUnique({
+      where: { id },
+      include: {
+        seller: {
+          select: { name: true },
+        },
+        bumps: { where: { active: true }, orderBy: { createdAt: 'asc' } },
+      },
+    })
+    if (!product || !product.active) {
+      return jsonError('Este produto nao esta disponivel ou o link ja nao e valido.', 404)
+    }
+    const pixel = await db.integration.findFirst({
+      where: { userId: product.sellerId, provider: 'META_PIXEL', active: true },
+      select: { pixelId: true },
+    })
+    const paypay = await db.integration.findFirst({
+      where: { userId: product.sellerId, provider: 'PAYPAY', active: true },
+      select: { accountName: true, entity: true },
+    })
+    return Response.json({
+      product: {
+        id: product.id,
+        title: product.title,
+        headline: product.headline,
+        description: product.description,
+        category: product.category,
+        productType: product.productType,
+        priceKz: product.priceKz,
+        promoPriceKz: product.promoPriceKz,
+        coverUrl: product.coverUrl,
+        bannerUrl: product.bannerUrl,
+        sellerName: product.seller.name,
+      },
+      bumps: product.bumps.map((b) => ({ id: b.id, title: b.title, description: b.description, priceKz: b.priceKz })),
+      pixelId: pixel?.pixelId ?? null,
+      paypayAccount: paypay?.accountName ?? null,
+      paypayEntity: paypay?.entity ?? null,
+    })
+  } catch (err) {
+    return handleRouteError(err)
   }
 }
 
-function parseModules(
-  value: unknown
-): Array<{ title: string; lessons: Array<{ title: string; content: string; type: string }> }> | null {
-  if (!Array.isArray(value)) return null;
-  return value.map((m) => {
-    const mod = (m ?? {}) as ModuleInput;
-    const lessons = Array.isArray(mod.lessons)
-      ? mod.lessons.map((l, li) => {
-          const lesson = (l ?? {}) as LessonInput;
-          return {
-            title: str(lesson.title, `Aula ${li + 1}`) || `Aula ${li + 1}`,
-            content: str(lesson.content),
-            type: str(lesson.type, "VIDEO") || "VIDEO",
-          };
-        })
-      : [];
-    return { title: str(mod.title, "Módulo") || "Módulo", lessons };
-  });
+export async function PATCH(req: Request, { params }: Ctx) {
+  try {
+    const user = await requireUser()
+    const { id } = await params
+    const product = await db.product.findUnique({ where: { id } })
+    if (!product) return jsonError('Produto nao encontrado.', 404)
+    if (product.sellerId !== user.id && user.role !== 'ADMIN') return jsonError('Sem permissao.', 403)
+
+    const body = (await req.json()) as Record<string, unknown>
+    const data: Record<string, unknown> = {}
+    if (typeof body.title === 'string' && body.title.trim().length >= 3) data.title = body.title.trim().slice(0, 160)
+    if (typeof body.headline === 'string') data.headline = body.headline.trim().slice(0, 160) || null
+    if (typeof body.description === 'string') data.description = body.description.trim().slice(0, 4000) || null
+    if (typeof body.category === 'string') data.category = body.category.trim().slice(0, 60) || 'Infoproduto'
+    if (typeof body.productType === 'string') data.productType = body.productType.trim().slice(0, 30) || 'OTHER'
+    if (body.priceKz !== undefined) {
+      const p = Math.round(Number(body.priceKz) || 0)
+      if (p <= 0) return jsonError('Preco invalido.')
+      data.priceKz = p
+    }
+    if (body.promoPriceKz !== undefined) {
+      const p = body.promoPriceKz === null ? null : Number(body.promoPriceKz)
+      data.promoPriceKz = p && p > 0 ? Math.round(p) : null
+    }
+    if (typeof body.coverUrl === 'string' || body.coverUrl === null) {
+      data.coverUrl = typeof body.coverUrl === 'string' && body.coverUrl.startsWith('data:') ? body.coverUrl.slice(0, 7_000_000) : null
+    }
+    if (typeof body.bannerUrl === 'string' || body.bannerUrl === null) {
+      data.bannerUrl = typeof body.bannerUrl === 'string' && body.bannerUrl.startsWith('data:') ? body.bannerUrl.slice(0, 7_000_000) : null
+    }
+    if (typeof body.fileUrl === 'string' || body.fileUrl === null) {
+      if (typeof body.fileUrl === 'string' && body.fileUrl.length > 70_000_000) {
+        return jsonError('O ficheiro nao pode exceder 50 MB.')
+      }
+      data.fileUrl = typeof body.fileUrl === 'string' && body.fileUrl.startsWith('data:') ? body.fileUrl : null
+    }
+    if (typeof body.fileName === 'string') data.fileName = body.fileName.trim().slice(0, 200) || null
+    if (typeof body.deliveryLink === 'string' || body.deliveryLink === null) {
+      const link = typeof body.deliveryLink === 'string' ? body.deliveryLink.trim() : null
+      if (link && !/^https:\/\/.+/.test(link)) return jsonError('A ligacao de entrega deve ser um URL HTTPS valido.')
+      data.deliveryLink = link
+    }
+    if (body.active !== undefined) data.active = Boolean(body.active)
+
+    const updated = await db.product.update({ where: { id }, data })
+    return Response.json({ ok: true, product: updated })
+  } catch (err) {
+    return handleRouteError(err)
+  }
 }
 
-export async function GET(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
-  const { id } = await params;
-
-  const product = await db.product.findUnique({
-    where: { id },
-    include: PRODUCT_INCLUDE,
-  });
-  if (!product) return err("Produto não encontrado", 404);
-  if (product.ownerId !== auth.user.id && auth.user.role !== "ADMIN") {
-    return err("Sem permissão", 403);
+export async function DELETE(_req: Request, { params }: Ctx) {
+  try {
+    const user = await requireUser()
+    const { id } = await params
+    const product = await db.product.findUnique({ where: { id } })
+    if (!product) return jsonError('Produto nao encontrado.', 404)
+    if (product.sellerId !== user.id && user.role !== 'ADMIN') return jsonError('Sem permissao.', 403)
+    await db.product.delete({ where: { id } })
+    return Response.json({ ok: true })
+  } catch (err) {
+    return handleRouteError(err)
   }
-
-  return ok({ product });
-}
-
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
-  const { user } = auth;
-  const { id } = await params;
-
-  const product = await db.product.findUnique({ where: { id } });
-  if (!product) return err("Produto não encontrado", 404);
-  if (product.ownerId !== user.id) return err("Sem permissão", 403);
-
-  const body = await readJson(req);
-  if (!body) return err("Dados inválidos");
-
-  // Validações
-  let price: number | undefined;
-  if ("price" in body) {
-    price = num(body.price, NaN);
-    if (!Number.isFinite(price) || price < 0) return err("Preço inválido");
-  }
-
-  const name = "name" in body ? str(body.name) : undefined;
-  if (name !== undefined && !name) return err("Nome não pode ficar vazio");
-
-  const description = "description" in body ? str(body.description) : undefined;
-  if (description !== undefined && !description) {
-    return err("Descrição não pode ficar vazia");
-  }
-
-  const status = "status" in body ? str(body.status) : undefined;
-  if (status !== undefined && status !== "ACTIVE" && status !== "PAUSED") {
-    return err("Estado inválido (ACTIVE ou PAUSED)");
-  }
-
-  const modules = parseModules(body.modules);
-
-  // Funcionalidades exclusivas por plano (também na edição)
-  if ("pixelId" in body && optStr(body.pixelId)) {
-    const guard = featureGuard(user.plan, "pixel");
-    if (guard) return guard;
-  }
-  if ("utmifyEnabled" in body && bool(body.utmifyEnabled, false)) {
-    const guard = featureGuard(user.plan, "utmify");
-    if (guard) return guard;
-  }
-  if (
-    "accessType" in body &&
-    str(body.accessType) === "MEMBERS" &&
-    product.accessType !== "MEMBERS"
-  ) {
-    const guard = featureGuard(user.plan, "members");
-    if (guard) return guard;
-  }
-
-  // Se vierem módulos, apaga os existentes e recria (lessons em cascade)
-  if (modules) {
-    await db.courseModule.deleteMany({ where: { productId: product.id } });
-  }
-
-  const updated = await db.product.update({
-    where: { id: product.id },
-    data: {
-      ...(name !== undefined ? { name } : {}),
-      ...(description !== undefined ? { description } : {}),
-      ...("type" in body && str(body.type) ? { type: str(body.type) } : {}),
-      ...(price !== undefined ? { price } : {}),
-      ...("headline" in body ? { headline: optStr(body.headline) } : {}),
-      ...("image" in body ? { image: optStr(body.image) } : {}),
-      ...("fileUrl" in body ? { fileUrl: optStr(body.fileUrl) } : {}),
-      ...("deliveryNote" in body ? { deliveryNote: optStr(body.deliveryNote) } : {}),
-      ...("checkoutColor" in body && str(body.checkoutColor)
-        ? { checkoutColor: str(body.checkoutColor) }
-        : {}),
-      ...("accessType" in body && str(body.accessType)
-        ? { accessType: str(body.accessType) }
-        : {}),
-      ...(parseCheckoutConfig(body.checkoutConfig) !== undefined
-        ? { checkoutConfig: parseCheckoutConfig(body.checkoutConfig) }
-        : {}),
-      ...("pixelId" in body ? { pixelId: optStr(body.pixelId) } : {}),
-      ...("utmifyEnabled" in body
-        ? { utmifyEnabled: bool(body.utmifyEnabled, product.utmifyEnabled) }
-        : {}),
-      ...(status !== undefined ? { status } : {}),
-      ...(modules
-        ? {
-            modules: {
-              create: modules.map((m, mi) => ({
-                title: m.title,
-                order: mi + 1,
-                lessons: {
-                  create: m.lessons.map((l, li) => ({
-                    title: l.title,
-                    content: l.content,
-                    type: l.type,
-                    order: li + 1,
-                  })),
-                },
-              })),
-            },
-          }
-        : {}),
-    },
-    include: PRODUCT_INCLUDE,
-  });
-
-  await db.auditLog.create({
-    data: {
-      actorId: user.id,
-      action: "product.update",
-      target: product.id,
-      meta: JSON.stringify({ name: updated.name }),
-    },
-  });
-
-  return ok({ product: updated });
-}
-
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
-  const { user } = auth;
-  const { id } = await params;
-
-  const product = await db.product.findUnique({
-    where: { id },
-    select: { id: true, ownerId: true, name: true },
-  });
-  if (!product) return err("Produto não encontrado", 404);
-  if (product.ownerId !== user.id) return err("Sem permissão", 403);
-
-  // O schema não faz cascade de encomendas/eventos, removemos primeiro
-  await db.order.deleteMany({ where: { productId: product.id } });
-  await db.trackingEvent.deleteMany({ where: { productId: product.id } });
-  await db.product.delete({ where: { id: product.id } }); // bumps e modules em cascade
-
-  await db.auditLog.create({
-    data: {
-      actorId: user.id,
-      action: "product.delete",
-      target: product.id,
-      meta: JSON.stringify({ name: product.name }),
-    },
-  });
-
-  return ok({ ok: true });
 }
