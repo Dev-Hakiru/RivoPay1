@@ -282,9 +282,39 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
 
   function goToStatus() {
     const id = order?.id
-    onHome()
-    if (id) window.location.search = `?o=${id}`
+    if (id) window.location.assign(`/o/${id}`)
+    else onHome()
   }
+
+  const stepperStep = proofSent ? 3 : order ? 2 : 1
+  const stepper = (
+    <div className="flex items-center gap-2" aria-label="Progresso do checkout">
+      {['Dados', 'Pagamento', 'Comprovativo'].map((label, i) => {
+        const n = i + 1
+        const done = n < stepperStep
+        const current = n === stepperStep
+        return (
+          <div key={label} className="flex items-center gap-2">
+            <span
+              className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold border shrink-0 ${
+                current
+                  ? 'bg-[#ef233c] border-[#ef233c] text-white'
+                  : done
+                    ? 'bg-[#ef233c]/20 border-[#ef233c]/50 text-red-200'
+                    : 'border-white/15 text-zinc-600'
+              }`}
+            >
+              {done ? <Check className="w-3 h-3" /> : n}
+            </span>
+            <span className={`text-[11px] whitespace-nowrap hidden sm:block ${current ? 'text-white font-semibold' : done ? 'text-zinc-300' : 'text-zinc-600'}`}>
+              {label}
+            </span>
+            {n < 3 && <span className="w-5 h-px bg-white/10" aria-hidden="true" />}
+          </div>
+        )
+      })}
+    </div>
+  )
 
   return (
     <div className="min-h-screen flex flex-col relative z-10">
@@ -318,6 +348,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
         ) : proofSent ? (
           /* ============ STAGE 3: proof received ============ */
           <div className="max-w-2xl mx-auto space-y-5">
+            <div className="flex justify-center">{stepper}</div>
             <div className="rounded-2xl border border-[#ef233c]/40 bg-[#ef233c]/[0.06] p-8 text-center">
               <CheckCircle2 className="w-12 h-12 text-[#ef233c] mx-auto mb-4" />
               <h1 className="text-2xl font-bold font-manrope text-white">Comprovativo enviado!</h1>
@@ -341,6 +372,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
         ) : order ? (
           /* ============ STAGE 2: reference + proof upload ============ */
           <div className="max-w-2xl mx-auto space-y-5">
+            <div className="flex justify-center">{stepper}</div>
             {product.countdownEnabled && (
               <div className={`rounded-xl border p-4 flex items-center justify-between gap-3 ${stage2.expired ? 'border-red-900 bg-red-950/40' : 'border-[#ef233c]/50 bg-[#ef233c]/10'}`}>
                 <div className="flex items-center gap-3">
@@ -460,6 +492,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
         ) : (
           /* ============ STAGE 1: buyer form + payment method ============ */
           <div className="space-y-6">
+            <div className="flex justify-center">{stepper}</div>
             {product.countdownEnabled && (
               <div className={`rounded-xl border p-4 flex items-center justify-between gap-3 ${stage1.expired ? 'border-red-900 bg-red-950/40' : 'border-[#ef233c]/50 bg-[#ef233c]/10'}`}>
                 <div className="flex items-center gap-3">
@@ -499,17 +532,18 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
 
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 space-y-4">
                   <h2 className="font-semibold font-manrope text-white">Os teus dados</h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="co-name">Nome completo</Label>
-                      <Input
-                        id="co-name"
-                        className="bg-white/5 border-white/10"
-                        value={buyer.name}
-                        onChange={(e) => setBuyer({ ...buyer, name: e.target.value })}
-                        placeholder="Ex.: Joao Silva"
-                      />
-                    </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="co-name">Nome completo</Label>
+                    <Input
+                      id="co-name"
+                      className="bg-white/5 border-white/10"
+                      value={buyer.name}
+                      onChange={(e) => setBuyer({ ...buyer, name: e.target.value })}
+                      placeholder="Ex.: Joao Silva"
+                      autoComplete="name"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
                       <Label htmlFor="co-email">Email</Label>
                       <Input
@@ -519,16 +553,19 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                         value={buyer.email}
                         onChange={(e) => setBuyer({ ...buyer, email: e.target.value })}
                         placeholder="tu@email.com"
+                        autoComplete="email"
                       />
                     </div>
                     <div className="space-y-1.5">
                       <Label htmlFor="co-phone">Telefone / WhatsApp</Label>
                       <Input
                         id="co-phone"
+                        type="tel"
                         className="bg-white/5 border-white/10"
                         value={buyer.phone}
                         onChange={(e) => setBuyer({ ...buyer, phone: e.target.value })}
                         placeholder="+244 9XX XXX XXX"
+                        autoComplete="tel"
                       />
                     </div>
                   </div>
@@ -557,7 +594,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                             <span className="text-sm font-semibold text-white font-manrope">{b.title}</span>
                             <span className="text-sm font-bold text-[#ef233c]">{kz(b.priceKz)}</span>
                           </div>
-                          {b.description && <p className="text-xs text-zinc-400 mt-0.5">{b.description}</p>
+                          {b.description && <p className="text-xs text-zinc-400 mt-0.5">{b.description}</p>}
                         </div>
                       </label>
                     ))}
@@ -609,6 +646,9 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
               <aside className="lg:sticky lg:top-24 space-y-4">
                 <div className="rounded-2xl border border-[#ef233c]/40 bg-[#ef233c]/[0.06] p-6 space-y-4">
                   <h2 className="font-semibold font-manrope text-white">Resumo do pedido</h2>
+                  {product.coverUrl && product.coverUrl.startsWith('data:image') ? (
+                    <img src={product.coverUrl} alt={`Capa de ${product.title}`} className="w-full h-32 object-cover rounded-xl border border-white/10" />
+                  ) : null}
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between text-zinc-300">
                       <span className="truncate pr-2">{product.title}</span>
