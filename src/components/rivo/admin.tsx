@@ -1,0 +1,647 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from 'recharts'
+import {
+  Bell,
+  Check,
+  FileSearch,
+  Gem,
+  LogOut,
+  Package,
+  Plug,
+  RefreshCw,
+  ScrollText,
+  ShieldCheck,
+  ShoppingCart,
+  Trash2,
+  Users,
+  X,
+  Zap,
+} from 'lucide-react'
+import {
+  AppFooter,
+  Logo,
+  NotificationsPanel,
+  ProfilePanel,
+  TopBarUserMenu,
+} from '@/components/rivo/chrome'
+import {
+  apiGet,
+  apiSend,
+  downloadCsv,
+  type AdminOverview,
+  type OrderRow,
+  type SessionUser,
+} from '@/components/rivo/api'
+import { PLANS, fmtDate, fmtDateTime, kz, planLabel, providerLabel, statusLabel } from '@/lib/rivo'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import { Badge } from '@/components/ui/badge'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { useToast } from '@/hooks/use-toast'
+
+type AdminSection = 'sellers' | 'subscriptions' | 'orders' | 'reports' | 'webhooks' | 'audit' | 'notifications' | 'profile'
+
+const NAV: Array<{ id: AdminSection; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: 'sellers', label: 'Vendedores', icon: Users },
+  { id: 'subscriptions', label: 'Assinaturas', icon: Gem },
+  { id: 'orders', label: 'Encomendas', icon: ShoppingCart },
+  { id: 'reports', label: 'Relatorios', icon: FileSearch },
+  { id: 'webhooks', label: 'Webhooks', icon: Plug },
+  { id: 'audit', label: 'Auditoria', icon: ScrollText },
+  { id: 'notifications', label: 'Notificacoes', icon: Bell },
+  { id: 'profile', label: 'Perfil', icon: ShieldCheck },
+]
+
+function StatusBadge({ status }: { status: string }) {
+  const map: Record<string, string> = {
+    APPROVED: 'bg-[#ef233c]/15 text-red-200 border-[#ef233c]/40',
+    ACTIVE: 'bg-[#ef233c]/15 text-red-200 border-[#ef233c]/40',
+    PROOF_SENT: 'bg-yellow-500/10 text-yellow-200 border-yellow-500/40',
+    PENDING: 'bg-white/10 text-zinc-300 border-white/20',
+    TRIALING: 'bg-white/10 text-zinc-300 border-white/20',
+    REJECTED: 'bg-red-950/50 text-red-300 border-red-900',
+    EXPIRED: 'bg-red-950/50 text-red-300 border-red-900',
+    SUSPENDED: 'bg-red-950/50 text-red-300 border-red-900',
+  }
+  return (
+    <span className={`inline-flex px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${map[status] ?? 'bg-white/10 text-zinc-300 border-white/20'}`}>
+      {statusLabel(status)}
+    </span>
+  )
+}
+
+export function AdminApp({ user, onLogout, initialSection }: { user: SessionUser; onLogout: () => void; initialSection?: AdminSection }) {
+  const [section, setSection] = useState<AdminSection>(initialSection ?? 'sellers')
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+
+  return (
+    <div className="min-h-screen flex flex-col relative z-10">
+      <header className="sticky top-0 z-40 bg-black/70 backdrop-blur-xl border-b border-white/5">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3">
+          <div className="flex items-center gap-3">
+            <button className="lg:hidden p-2 text-zinc-400 hover:text-white" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Menu">
+              <Zap className="w-5 h-5" />
+            </button>
+            <Logo size="sm" />
+            <span className="hidden sm:inline text-[10px] uppercase tracking-widest text-zinc-600 ml-2">Consola administrativa</span>
+          </div>
+          <TopBarUserMenu user={user} onLogout={onLogout} />
+        </div>
+      </header>
+
+      <div className="flex flex-1">
+        <aside
+          className={`${
+            sidebarOpen ? 'block' : 'hidden'
+          } lg:block fixed lg:sticky top-[57px] lg:top-0 left-0 w-64 h-[calc(100vh-57px)] z-30 bg-[#050505] border-r border-white/5 p-4 self-start`}
+        >
+          <nav className="space-y-1">
+            {NAV.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setSection(item.id)
+                  setSidebarOpen(false)
+                }}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                  section === item.id
+                    ? 'bg-[#ef233c]/15 text-white border border-[#ef233c]/30'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent'
+                }`}
+              >
+                <item.icon className={`w-4 h-4 ${section === item.id ? 'text-[#ef233c]' : ''}`} />
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        </aside>
+
+        <main className="flex-1 min-w-0 px-4 sm:px-6 py-6">
+          {section === 'sellers' && <SellersSection />}
+          {section === 'subscriptions' && <SubscriptionsSection />}
+          {section === 'orders' && <AdminOrdersSection />}
+          {section === 'reports' && <ReportsSection />}
+          {section === 'webhooks' && <WebhooksSection />}
+          {section === 'audit' && <AuditSection />}
+          {section === 'notifications' && <NotificationsPanel />}
+          {section === 'profile' && <ProfilePanel user={user} onUpdated={() => {}} />}
+        </main>
+      </div>
+      <AppFooter />
+    </div>
+  )
+}
+
+function useOverview(refreshKey = 0) {
+  const [data, setData] = useState<AdminOverview | null>(null)
+  const [loading, setLoading] = useState(true)
+  const load = useCallback(() => {
+    setLoading(true)
+    apiGet<AdminOverview>('/api/admin/overview')
+      .then(setData)
+      .catch(() => {})
+      .finally(() => setLoading(false))
+  }, [])
+  useEffect(() => {
+    let alive = true
+    apiGet<AdminOverview>('/api/admin/overview')
+      .then((d) => {
+        if (alive) setData(d)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [refreshKey])
+  return { data, loading, load }
+}
+
+function SellersSection() {
+  const { toast } = useToast()
+  const { data, loading, load } = useOverview()
+
+  async function activate(userId: string) {
+    try {
+      await apiSend('/api/admin/overview', 'POST', { action: 'activate', userId })
+      toast({ title: 'Assinatura activada por 30 dias', description: 'Esta accao nao regista uma receita sem comprovativo aprovado.' })
+      load()
+    } catch (e) {
+      toast({ title: 'Erro', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-2xl font-bold font-manrope text-white">Vendedores</h2>
+        <p className="text-sm text-zinc-500">{data?.stats.sellers ?? 0} produtores registados na plataforma.</p>
+      </div>
+
+      {loading ? (
+        <p className="text-sm text-zinc-500">A carregar vendedores...</p>
+      ) : (
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[36rem] overflow-y-auto thin-scroll">
+          {(data?.sellers ?? []).map((s) => (
+            <div key={s.id} className="flex flex-col md:flex-row md:items-center gap-3 p-4 border-b border-white/5 last:border-0">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm text-white font-medium truncate">{s.name}</p>
+                <p className="text-xs text-zinc-500 truncate">{s.email} &middot; desde {fmtDate(s.createdAt)}</p>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-zinc-400">
+                <span className="flex items-center gap-1"><Package className="w-3 h-3" /> {s.productsCount} produtos</span>
+                <span>{s.approvedOrders} vendas &middot; {kz(s.approvedKz)}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {s.subscription && (
+                  <span className="text-xs text-zinc-500">
+                    {planLabel(s.subscription.plan)} &middot; ate {fmtDate(s.subscription.expiresAt)}
+                  </span>
+                )}
+                <StatusBadge status={s.subscription?.status ?? 'EXPIRED'} />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 text-xs"
+                  onClick={() => void activate(s.id)}
+                >
+                  <RefreshCw className="w-3 h-3 mr-1" /> Activar 30 dias
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SubscriptionsSection() {
+  const { toast } = useToast()
+  const { data, loading, load } = useOverview()
+  const [proofView, setProofView] = useState<string | null>(null)
+
+  const pending = (data?.subPayments ?? []).filter((p) => p.status === 'PENDING')
+  const reviewed = (data?.subPayments ?? []).filter((p) => p.status !== 'PENDING')
+
+  async function act(action: 'approveSubPayment' | 'rejectSubPayment', paymentId: string) {
+    try {
+      await apiSend('/api/admin/overview', 'POST', { action, paymentId })
+      toast({
+        title: action === 'approveSubPayment' ? 'Pagamento aprovado e assinatura activada por 30 dias' : 'Pagamento recusado',
+      })
+      load()
+    } catch (e) {
+      toast({ title: 'Erro', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-2xl font-bold font-manrope text-white">Assinaturas dos vendedores</h2>
+        <p className="text-sm text-zinc-500">
+          Comprovativos por aprovar: {pending.length} &middot; Assinaturas activas: {data?.stats.activeSubs ?? 0} &middot; Expiradas/suspensas: {data?.stats.expiredSubs ?? 0}
+        </p>
+      </div>
+
+      <div className="rounded-xl border border-white/10 bg-white/[0.02]">
+        <div className="p-4 border-b border-white/5">
+          <h3 className="font-semibold font-manrope text-white">Comprovativos em revisao</h3>
+        </div>
+        {loading ? (
+          <p className="text-sm text-zinc-500 p-6">A carregar...</p>
+        ) : pending.length === 0 ? (
+          <p className="text-sm text-zinc-500 p-6">Nenhum pagamento de assinatura pendente.</p>
+        ) : (
+          pending.map((p) => (
+            <div key={p.id} className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 border-b border-white/5 last:border-0">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm text-white font-medium">
+                  {p.userName} <span className="text-zinc-500">({p.userEmail})</span>
+                </p>
+                <p className="text-xs text-zinc-500">
+                  {planLabel(p.plan)} &middot; {kz(p.amountKz)} &middot; {providerLabel(p.provider)} &middot; Ent. {p.entity} / Ref. {p.reference}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {p.proofUrl ? (
+                  <Button variant="outline" size="sm" className="border-white/10 bg-white/5 text-zinc-300" onClick={() => setProofView(p.proofUrl)}>
+                    Ver comprovativo
+                  </Button>
+                ) : (
+                  <span className="text-xs text-zinc-600">Sem comprovativo</span>
+                )}
+                <Button size="sm" className="bg-[#ef233c] hover:bg-red-700 text-white" onClick={() => void act('approveSubPayment', p.id)}>
+                  <Check className="w-3 h-3 mr-1" /> Aprovar
+                </Button>
+                <Button size="sm" variant="outline" className="border-white/15 bg-white/5 text-zinc-300" onClick={() => void act('rejectSubPayment', p.id)}>
+                  <X className="w-3 h-3 mr-1" /> Recusar
+                </Button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="rounded-xl border border-white/10 bg-white/[0.02]">
+        <div className="p-4 border-b border-white/5">
+          <h3 className="font-semibold font-manrope text-white">Pagamentos das assinaturas (historico)</h3>
+        </div>
+        <div className="max-h-72 overflow-y-auto thin-scroll">
+          {reviewed.map((p) => (
+            <div key={p.id} className="flex items-center gap-3 p-3 border-b border-white/5 last:border-0 text-sm">
+              <span className="text-zinc-300 flex-1 truncate">{p.userName} &middot; {planLabel(p.plan)} &middot; {kz(p.amountKz)}</span>
+              <span className="text-xs text-zinc-600 hidden sm:block">{fmtDate(p.createdAt)}</span>
+              <StatusBadge status={p.status} />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <Dialog open={Boolean(proofView)} onOpenChange={(v) => !v && setProofView(null)}>
+        <DialogContent className="bg-black border-white/10 text-white max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="font-manrope">Comprovativo de assinatura</DialogTitle>
+          </DialogHeader>
+          {proofView?.startsWith('data:image') ? (
+            <img src={proofView} alt="Comprovativo" className="max-h-[60vh] rounded-lg border border-white/10" />
+          ) : (
+            <a href={proofView ?? '#'} target="_blank" rel="noopener noreferrer" className="text-[#ef233c] underline underline-offset-4">
+              Abrir comprovativo (PDF)
+            </a>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+function AdminOrdersSection() {
+  const { toast } = useToast()
+  const [orders, setOrders] = useState<OrderRow[]>([])
+  const [loading, setLoading] = useState(true)
+  const [status, setStatus] = useState('all')
+  const [q, setQ] = useState('')
+
+  async function load() {
+    setLoading(true)
+    try {
+      const params = new URLSearchParams({ scope: 'all' })
+      if (status !== 'all') params.set('status', status)
+      if (q.trim()) params.set('q', q.trim())
+      const data = await apiGet<{ orders: OrderRow[] }>(`/api/orders?${params.toString()}`)
+      setOrders(data.orders)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void load()
+  }, [status])
+
+  async function patch(id: string, action: 'approve' | 'reject') {
+    await apiSend(`/api/orders/${id}`, 'PATCH', { action, reason: 'Recusado pela equipa RIVO.' })
+    toast({ title: action === 'approve' ? 'Encomenda aprovada' : 'Encomenda recusada' })
+    await load()
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold font-manrope text-white">Encomendas (todas as lojas)</h2>
+          <p className="text-sm text-zinc-500">
+            {orders.length} encomendas &middot; GMV aprovado: {kz(orders.filter((o) => o.status === 'APPROVED').reduce((a, o) => a + o.totalKz, 0))}
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+          onClick={() =>
+            downloadCsv(
+              'rivo-admin-encomendas.csv',
+              orders.map((o) => ({
+                Numero: o.number,
+                Vendedor: o.sellerName,
+                Produto: o.productTitle,
+                Comprador: o.buyerName,
+                Email: o.buyerEmail,
+                Valor: o.totalKz,
+                Estado: statusLabel(o.status),
+                Metodo: providerLabel(o.provider),
+                Data: fmtDateTime(o.createdAt),
+              })),
+            )
+          }
+        >
+          Exportar CSV
+        </Button>
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-3">
+        <Input
+          className="bg-white/5 border-white/10 flex-1"
+          placeholder="Pesquisar por numero, cliente, email, produto ou vendedor"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && load()}
+        />
+        <Select value={status} onValueChange={setStatus}>
+          <SelectTrigger className="w-full sm:w-48 bg-white/5 border-white/10 text-white"><SelectValue /></SelectTrigger>
+          <SelectContent className="bg-black border-white/10 text-white">
+            <SelectItem value="all">Todos os estados</SelectItem>
+            <SelectItem value="PENDING">Aguarda pagamento</SelectItem>
+            <SelectItem value="PROOF_SENT">Comprovativo em analise</SelectItem>
+            <SelectItem value="APPROVED">Aprovadas</SelectItem>
+            <SelectItem value="REJECTED">Nao confirmadas</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {loading ? (
+        <p className="text-sm text-zinc-500">A carregar encomendas...</p>
+      ) : (
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[36rem] overflow-y-auto thin-scroll">
+          {orders.map((o) => (
+            <div key={o.id} className="flex flex-col md:flex-row md:items-center gap-2 md:gap-3 p-4 border-b border-white/5 last:border-0">
+              <span className="text-xs text-zinc-600 font-mono w-14">#{o.number}</span>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm text-white font-medium truncate">
+                  {o.productTitle} <span className="text-zinc-600">&middot; {o.sellerName}</span>
+                </p>
+                <p className="text-xs text-zinc-500 truncate">{o.buyerName} &middot; {o.buyerEmail}</p>
+              </div>
+              <span className="text-sm text-white font-semibold font-manrope whitespace-nowrap">{kz(o.totalKz)}</span>
+              <StatusBadge status={o.status} />
+              <span className="text-xs text-zinc-600 whitespace-nowrap hidden lg:block">{fmtDate(o.createdAt)}</span>
+              <div className="flex gap-1.5">
+                {o.status !== 'APPROVED' && (
+                  <Button size="sm" className="bg-[#ef233c] hover:bg-red-700 text-white h-7 text-xs" onClick={() => void patch(o.id, 'approve')}>
+                    Aprovar
+                  </Button>
+                )}
+                {o.status !== 'REJECTED' && o.status !== 'APPROVED' && (
+                  <Button size="sm" variant="outline" className="border-white/15 bg-white/5 text-zinc-300 h-7 text-xs" onClick={() => void patch(o.id, 'reject')}>
+                    Recusar
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ReportsSection() {
+  const { data, loading } = useOverview()
+  const revenueData = (data?.reports.revenueByPlan ?? []).map((r) => ({ plano: planLabel(r.plan), receita: r.kz, vendas: r.count }))
+  const ordersData = (data?.reports.ordersByDay ?? []).map((o) => ({ dia: o.date.slice(5), encomendas: o.count }))
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-2xl font-bold font-manrope text-white">Relatorios</h2>
+        <p className="text-sm text-zinc-500">Receita dos planos RIVO, activacoes e volume de encomendas.</p>
+      </div>
+
+      {loading ? (
+        <p className="text-sm text-zinc-500">A calcular relatorios...</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              { label: 'Receita dos planos', value: kz(data?.stats.planRevenueKz ?? 0), hint: 'Soma de todos os pagamentos de planos aprovados' },
+              { label: 'Conversao para plano pago', value: String(data?.stats.convertedUsers ?? 0), hint: 'Vendedores com pagamento aprovado' },
+              { label: 'Activações de assinaturas', value: String(data?.stats.activeSubs ?? 0), hint: 'Assinaturas pagas dentro da validade' },
+              { label: 'GMV aprovado', value: kz(data?.stats.gmvKz ?? 0), hint: `${data?.stats.ordersApproved ?? 0} de ${data?.stats.ordersCount ?? 0} encomendas` },
+            ].map((c) => (
+              <div key={c.label} className="rounded-xl border border-white/10 bg-white/[0.02] p-5">
+                <p className="text-xs uppercase tracking-widest text-zinc-500 font-manrope mb-2">{c.label}</p>
+                <p className="text-2xl font-bold font-manrope text-white">{c.value}</p>
+                <p className="text-xs text-zinc-600 mt-1">{c.hint}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6">
+            <h3 className="font-semibold font-manrope text-white mb-4">Receita por plano</h3>
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={revenueData}>
+                  <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
+                  <XAxis dataKey="plano" tick={{ fill: '#71717a', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: '#71717a', fontSize: 11 }} axisLine={false} tickLine={false} width={50} />
+                  <ChartTooltip contentStyle={{ background: '#000', border: '1px solid rgba(239,35,60,0.4)', borderRadius: 12, color: '#fff' }} />
+                  <Bar dataKey="receita" fill="#ef233c" radius={[6, 6, 0, 0]} name="Kz" />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6">
+            <h3 className="font-semibold font-manrope text-white mb-4">Encomendas (14 dias)</h3>
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={ordersData}>
+                  <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
+                  <XAxis dataKey="dia" tick={{ fill: '#71717a', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: '#71717a', fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} width={30} />
+                  <ChartTooltip contentStyle={{ background: '#000', border: '1px solid rgba(239,35,60,0.4)', borderRadius: 12, color: '#fff' }} />
+                  <Bar dataKey="encomendas" fill="#ffffff" radius={[6, 6, 0, 0]} name="Encomendas" />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function WebhooksSection() {
+  const { toast } = useToast()
+  const { data, loading, load } = useOverview()
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [form, setForm] = useState({ plan: 'STARTER', url: '', secret: '', events: 'order.approved,subscription.approved' })
+
+  async function create() {
+    try {
+      await apiSend('/api/webhooks', 'POST', form)
+      toast({ title: 'Webhook criado', description: `Cada plano tem o seu proprio endpoint.` })
+      setDialogOpen(false)
+      load()
+    } catch (e) {
+      toast({ title: 'Erro', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    }
+  }
+
+  async function test(id: string) {
+    await apiSend('/api/admin/overview', 'POST', { action: 'testWebhook', webhookId: id })
+    toast({ title: 'Webhook testado', description: 'O teste envia um evento tecnico e nao altera pagamentos nem assinaturas.' })
+    load()
+  }
+
+  async function toggleActive(id: string, active: boolean) {
+    await apiSend('/api/webhooks', 'PATCH', { id, active })
+    load()
+  }
+
+  async function remove(id: string) {
+    await apiSend(`/api/webhooks?id=${id}`, 'DELETE')
+    toast({ title: 'Webhook removido' })
+    load()
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold font-manrope text-white">Webhooks</h2>
+          <p className="text-sm text-zinc-500">Configura e testa os webhooks dos planos Starter, Pro e Business da RIVO. Cada plano tem o seu proprio endpoint.</p>
+        </div>
+        <Button className="bg-[#ef233c] hover:bg-red-700 text-white" onClick={() => setDialogOpen(true)}>
+          Novo webhook
+        </Button>
+      </div>
+
+      {loading ? (
+        <p className="text-sm text-zinc-500">A carregar webhooks...</p>
+      ) : (data?.webhooks ?? []).length === 0 ? (
+        <p className="text-sm text-zinc-500 rounded-xl border border-dashed border-white/15 p-10 text-center">Nenhum webhook configurado.</p>
+      ) : (
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[30rem] overflow-y-auto thin-scroll">
+          {data?.webhooks.map((w) => (
+            <div key={w.id} className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 border-b border-white/5 last:border-0">
+              <Badge variant="outline" className="border-[#ef233c]/40 text-red-200 text-[10px] w-fit">{w.plan}</Badge>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm text-white truncate font-mono text-xs">{w.url}</p>
+                <p className="text-xs text-zinc-600 truncate">{w.events}</p>
+              </div>
+              <Switch checked={w.active} onCheckedChange={(v) => void toggleActive(w.id, v)} aria-label="Activar webhook" />
+              <Button variant="outline" size="sm" className="border-white/10 bg-white/5 text-zinc-300 text-xs" onClick={() => void test(w.id)}>
+                <Zap className="w-3 h-3 mr-1" /> Testar
+              </Button>
+              <Button variant="ghost" size="icon" className="text-zinc-500 hover:text-red-400" onClick={() => void remove(w.id)} aria-label="Remover webhook">
+                <Trash2 className="w-4 h-4" />
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="bg-black border-white/10 text-white max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-manrope">Novo webhook</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Plano</Label>
+              <Select value={form.plan} onValueChange={(v) => setForm({ ...form, plan: v })}>
+                <SelectTrigger className="bg-white/5 border-white/10 text-white"><SelectValue /></SelectTrigger>
+                <SelectContent className="bg-black border-white/10 text-white">
+                  {PLANS.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Endpoint (HTTPS)</Label>
+              <Input className="bg-white/5 border-white/10" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://teusistema.com/webhooks/rivo" />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Segredo (opcional)</Label>
+              <Input className="bg-white/5 border-white/10" value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Eventos</Label>
+              <Input className="bg-white/5 border-white/10" value={form.events} onChange={(e) => setForm({ ...form, events: e.target.value })} />
+            </div>
+            <Button className="w-full bg-[#ef233c] hover:bg-red-700 text-white" onClick={create}>Criar webhook</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+function AuditSection() {
+  const { data, loading } = useOverview()
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-2xl font-bold font-manrope text-white">Auditoria</h2>
+        <p className="text-sm text-zinc-500">Registo de accoes administrativas e tecnicas.</p>
+      </div>
+      {loading ? (
+        <p className="text-sm text-zinc-500">A carregar registos...</p>
+      ) : (
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[36rem] overflow-y-auto thin-scroll">
+          {(data?.audits ?? []).map((a) => (
+            <div key={a.id} className="flex items-center gap-3 p-3 border-b border-white/5 last:border-0 text-sm">
+              <Badge variant="outline" className="border-white/15 text-zinc-400 text-[10px] w-fit shrink-0">{a.action}</Badge>
+              <span className="text-zinc-400 flex-1 truncate">
+                {a.actorName}
+                {a.meta ? ` — ${a.meta}` : ''}
+              </span>
+              <span className="text-xs text-zinc-600 whitespace-nowrap">{fmtDateTime(a.createdAt)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
