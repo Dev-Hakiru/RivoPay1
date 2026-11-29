@@ -4,10 +4,11 @@ import { requireUser, handleRouteError, jsonError } from '@/lib/session'
 type Ctx = { params: Promise<{ id: string }> }
 
 // Public: checkout page fetches product + bumps + seller info.
+// Accepts both the raw id and the pretty slug (?p=<slug>).
 export async function GET(_req: Request, { params }: Ctx) {
   try {
     const { id } = await params
-    const product = await db.product.findUnique({
+    let product = await db.product.findUnique({
       where: { id },
       include: {
         seller: {
@@ -16,12 +17,27 @@ export async function GET(_req: Request, { params }: Ctx) {
         bumps: { where: { active: true }, orderBy: { createdAt: 'asc' } },
       },
     })
+    if (!product) {
+      product = await db.product.findUnique({
+        where: { slug: id },
+        include: {
+          seller: {
+            select: { name: true },
+          },
+          bumps: { where: { active: true }, orderBy: { createdAt: 'asc' } },
+        },
+      })
+    }
     if (!product || !product.active) {
       return jsonError('Este produto nao esta disponivel ou o link ja nao e valido.', 404)
     }
     const pixel = await db.integration.findFirst({
       where: { userId: product.sellerId, provider: 'META_PIXEL', active: true },
       select: { pixelId: true },
+    })
+    const utmify = await db.integration.findFirst({
+      where: { userId: product.sellerId, provider: 'UTMIFY', active: true },
+      select: { accessToken: true },
     })
     const paypay = await db.integration.findFirst({
       where: { userId: product.sellerId, provider: 'PAYPAY', active: true },
@@ -39,10 +55,18 @@ export async function GET(_req: Request, { params }: Ctx) {
         promoPriceKz: product.promoPriceKz,
         coverUrl: product.coverUrl,
         bannerUrl: product.bannerUrl,
+        checkoutHeadline: product.checkoutHeadline,
+        checkoutSubtext: product.checkoutSubtext,
+        countdownEnabled: product.countdownEnabled,
+        countdownMinutes: product.countdownMinutes,
+        showBumps: product.showBumps,
+        badgeText: product.badgeText,
+        guaranteeText: product.guaranteeText,
         sellerName: product.seller.name,
       },
       bumps: product.bumps.map((b) => ({ id: b.id, title: b.title, description: b.description, priceKz: b.priceKz })),
       pixelId: pixel?.pixelId ?? null,
+      utmifyActive: Boolean(utmify?.accessToken),
       paypayAccount: paypay?.accountName ?? null,
       paypayEntity: paypay?.entity ?? null,
     })
@@ -93,6 +117,16 @@ export async function PATCH(req: Request, { params }: Ctx) {
       if (link && !/^https:\/\/.+/.test(link)) return jsonError('A ligacao de entrega deve ser um URL HTTPS valido.')
       data.deliveryLink = link
     }
+    if (typeof body.checkoutHeadline === 'string') data.checkoutHeadline = body.checkoutHeadline.trim().slice(0, 160) || null
+    if (typeof body.checkoutSubtext === 'string') data.checkoutSubtext = body.checkoutSubtext.trim().slice(0, 300) || null
+    if (body.countdownEnabled !== undefined) data.countdownEnabled = Boolean(body.countdownEnabled)
+    if (body.countdownMinutes !== undefined) {
+      const m = Math.round(Number(body.countdownMinutes) || 15)
+      data.countdownMinutes = Math.min(180, Math.max(3, m || 15))
+    }
+    if (body.showBumps !== undefined) data.showBumps = Boolean(body.showBumps)
+    if (typeof body.badgeText === 'string') data.badgeText = body.badgeText.trim().slice(0, 80) || null
+    if (typeof body.guaranteeText === 'string') data.guaranteeText = body.guaranteeText.trim().slice(0, 160) || null
     if (body.active !== undefined) data.active = Boolean(body.active)
 
     const updated = await db.product.update({ where: { id }, data })

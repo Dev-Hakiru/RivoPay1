@@ -7,7 +7,12 @@ export async function GET() {
   try {
     await requireAdmin()
     const webhooks = await db.webhook.findMany({ orderBy: { plan: 'asc' } })
-    return Response.json({ webhooks })
+    const deliveries = await db.webhookDelivery.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 60,
+      include: { webhook: { select: { plan: true, url: true } } },
+    })
+    return Response.json({ webhooks, deliveries })
   } catch (err) {
     return handleRouteError(err)
   }

@@ -49,6 +49,8 @@ export async function GET(req: Request) {
         totalKz: o.totalKz,
         status: o.status,
         provider: o.provider,
+        hasProof: Boolean(o.proofUrl),
+        aiVerdict: o.aiVerdict,
         utmSource: o.utmSource,
         utmMedium: o.utmMedium,
         utmCampaign: o.utmCampaign,

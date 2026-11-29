@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { requireUser, handleRouteError, jsonError, getFreshSubscription } from '@/lib/session'
+import { requireUser, handleRouteError, jsonError, getFreshSubscription, genSlug } from '@/lib/session'
 
 const MAX_PRODUCTS_TRIAL_STARTER = 10
 
@@ -67,6 +67,19 @@ export async function POST(req: Request) {
       return jsonError('A ligacao de entrega deve ser um URL HTTPS valido.')
     }
 
+    const countdownMinutesRaw = Math.round(Number(body.countdownMinutes) || 15)
+    const countdownMinutes = Math.min(180, Math.max(3, countdownMinutesRaw || 15))
+
+    let slug: string | null = null
+    for (let i = 0; i < 10; i++) {
+      const candidate = genSlug()
+      const clash = await db.product.findUnique({ where: { slug: candidate }, select: { id: true } })
+      if (!clash) {
+        slug = candidate
+        break
+      }
+    }
+
     const product = await db.product.create({
       data: {
         sellerId: user.id,
@@ -82,7 +95,15 @@ export async function POST(req: Request) {
         fileUrl,
         fileName: str(body.fileName, 200) || null,
         deliveryLink,
+        checkoutHeadline: str(body.checkoutHeadline, 160) || null,
+        checkoutSubtext: str(body.checkoutSubtext, 300) || null,
+        countdownEnabled: body.countdownEnabled === undefined ? true : Boolean(body.countdownEnabled),
+        countdownMinutes,
+        showBumps: body.showBumps === undefined ? true : Boolean(body.showBumps),
+        badgeText: str(body.badgeText, 80) || null,
+        guaranteeText: str(body.guaranteeText, 160) || null,
         active: body.active === undefined ? true : Boolean(body.active),
+        ...(slug ? { slug } : {}),
       },
     })
     return Response.json({ ok: true, product })

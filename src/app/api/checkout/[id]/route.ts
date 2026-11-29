@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { jsonError, handleRouteError } from '@/lib/session'
+import { analyzeProofImage } from '@/lib/ai'
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -82,6 +83,28 @@ export async function PATCH(req: Request, { params }: Ctx) {
         kind: 'ORDER',
       },
     })
+
+    // AI proof analysis: automatic for image proofs, never blocks the buyer response.
+    if (proofUrl.startsWith('data:image')) {
+      void analyzeProofImage(proofUrl, {
+        orderNumber: order.number,
+        expectedKz: order.totalKz,
+        expectedEntity: order.entity,
+        expectedReference: order.reference,
+        provider: order.provider,
+      })
+        .then((analysis) =>
+          db.order.update({
+            where: { id: order.id },
+            data: {
+              aiVerdict: analysis.verdict,
+              aiAnalysis: JSON.stringify(analysis).slice(0, 6000),
+              aiAnalyzedAt: new Date(),
+            },
+          }),
+        )
+        .catch((e) => console.error('[rivo:ai]', 'Auto proof analysis failed:', e instanceof Error ? e.message : e))
+    }
 
     return Response.json({
       ok: true,
