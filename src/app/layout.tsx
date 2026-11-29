@@ -14,13 +14,13 @@ const manrope = Manrope({
 });
 
 export const metadata: Metadata = {
-  title: "RIVO — Vende mais. Gere tudo num so lugar.",
+  title: "RIVO — Vende mais. Gere tudo num só lugar.",
   description:
-    "A plataforma para vender produtos digitais em Angola. Cria produtos, recebe pagamentos por referencia e gere as tuas vendas sem comissao por venda.",
+    "A plataforma para vender produtos digitais em Angola. Cria produtos, recebe pagamentos por referência e gere as tuas vendas sem comissão por venda.",
   keywords: ["RIVO", "produtos digitais", "Angola", "PayPay", "E-Kwanza", "Multicaixa Express", "checkout"],
   openGraph: {
-    title: "RIVO — Vende mais. Gere tudo num so lugar.",
-    description: "Cria produtos, recebe pagamentos por referencia e acompanha as tuas vendas. Tudo numa unica plataforma.",
+    title: "RIVO — Vende mais. Gere tudo num só lugar.",
+    description: "Cria produtos, recebe pagamentos por referência e acompanha as tuas vendas. Tudo numa única plataforma.",
     siteName: "RIVO",
     type: "website",
   },
