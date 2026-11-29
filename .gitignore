@@ -32,7 +32,6 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
-!.env.example
 
 # vercel
 .vercel
@@ -51,10 +50,8 @@ test
 prompt
 
 server.log
-# Secrets / artefatos locais — NUNCA publicar
-supabase/db-url.env
-/download/
-/tool-results/
-/agent-ctx/
 # Skills directory
 /skills/
+
+# database (runtime data)
+/db/
