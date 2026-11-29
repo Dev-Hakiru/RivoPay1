@@ -1,195 +1,159 @@
-// ============ RIVO — Schema PostgreSQL para Supabase ============
-// Este ficheiro é a fonte de verdade para a migração 0001_rivo_init.sql
-// (gerado com: bunx prisma migrate diff --from-empty --to-schema-datamodel
-//   prisma/schema.supabase.prisma --script).
-// No cutover, substitui prisma/schema.prisma por este conteúdo (provider
-// postgresql) e corre `bunx prisma generate`.
-
+// RIVO — Data model (reverse-engineered feature parity with reference platform)
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
-// ============ RIVO — Plataforma de venda de produtos digitais (Angola) ============
-
 model User {
-  id            String    @id @default(cuid())
-  name          String
-  email         String    @unique
-  password      String
-  phone         String?
-  role          String    @default("PRODUCER") // ADMIN | PRODUCER
-  plan          String    @default("TRIAL") // TRIAL | STARTER | PRO | BUSINESS
-  planExpiresAt DateTime?
-  trialUsed     Boolean   @default(false)
-  avatarUrl     String?
-  bio           String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id           String               @id @default(cuid())
+  email        String               @unique
+  name         String
+  phone        String?
+  passwordHash String
+  role         String               @default("PRODUCER") // PRODUCER | ADMIN
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  sessions     Session[]
+  products     Product[]
+  orders       Order[]
+  subscription Subscription?
+  integrations Integration[]
+  subPayments  SubscriptionPayment[]
+  notifications Notification[]
+  auditLogs    AuditLog[]
+}
 
-  products       Product[]
-  paymentMethods PaymentMethod[]
-  webhooks       Webhook[]
-  notifications  Notification[]
-  orders         Order[]
-  customers      Customer[]
-  auditLogs      AuditLog[]
-
-  @@index([plan])
-  @@map("User")
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
 }
 
 model Product {
-  id             String   @id @default(cuid())
-  ownerId        String
-  owner          User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  name           String
-  description    String
-  type           String   @default("EBOOK") // EBOOK | COURSE | MENTORIA | SOFTWARE | OUTRO
-  price          Float
-  slug           String   @unique
-  image          String?
-  fileUrl        String? // ficheiro entregue após pagamento (ebook/PDF)
-  deliveryNote   String? // instruções de entrega
-  status         String   @default("ACTIVE") // ACTIVE | PAUSED
-  checkoutColor  String   @default("#ff6b4a")
-  headline       String? // headline personalizada do checkout
-  pixelId        String? // Meta Pixel
-  utmifyEnabled  Boolean  @default(false)
-  accessType     String   @default("DOWNLOAD") // DOWNLOAD | MEMBERS (área de membros)
-  checkoutConfig String? // JSON: personalização 100% do checkout (cores, textos, imagens, countdown, campos)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-
-  orders  Order[]
-  bumps   OrderBump[]
-  modules CourseModule[]
-
-  @@index([ownerId])
-  @@index([status])
-  @@map("Product")
+  id           String      @id @default(cuid())
+  sellerId     String
+  seller       User        @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  title        String
+  headline     String?
+  description  String?
+  category     String      @default("Infoproduto")
+  productType  String      @default("EBOOK") // EBOOK | COURSE | MENTORSHIP | SOFTWARE | OTHER
+  priceKz      Int         @default(0)
+  promoPriceKz Int?
+  coverUrl     String?
+  bannerUrl    String?
+  fileUrl      String? // private delivery file (data URL)
+  fileName     String?
+  deliveryLink String? // external HTTPS delivery link
+  active       Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  bumps        OrderBump[]
+  orders       Order[]
 }
 
 model OrderBump {
   id          String   @id @default(cuid())
   productId   String
   product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  kind        String   @default("BUMP") // BUMP | UPSELL | DOWNSELL
   title       String
-  description String
-  price       Float
+  description String?
+  priceKz     Int      @default(0)
   active      Boolean  @default(true)
   createdAt   DateTime @default(now())
-
-  bumpOrders Order[]
-
-  @@index([productId])
-  @@index([kind])
-  @@map("OrderBump")
-}
-
-model Customer {
-  id        String   @id @default(cuid())
-  ownerId   String
-  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  name      String
-  email     String
-  phone     String
-  createdAt DateTime @default(now())
-
-  orders Order[]
-
-  @@index([ownerId])
-  @@index([email])
-  @@map("Customer")
 }
 
 model Order {
-  id            String     @id @default(cuid())
-  orderNumber   String     @unique
+  id            String    @id @default(cuid())
+  number        Int       @unique
+  sellerId      String
+  seller        User      @relation(fields: [sellerId], references: [id], onDelete: Cascade)
   productId     String
-  product       Product    @relation(fields: [productId], references: [id])
-  customerId    String
-  customer      Customer   @relation(fields: [customerId], references: [id])
-  ownerId       String
-  owner         User       @relation(fields: [ownerId], references: [id])
-  amount        Float // preço do produto
-  bumpId        String?
-  bump          OrderBump? @relation(fields: [bumpId], references: [id])
-  bumpIdsJson   String? // JSON: lista de ids dos order bumps selecionados (multi-seleção)
-  bumpAmount    Float      @default(0)
-  total         Float
-  status        String     @default("AWAITING_PAYMENT") // AWAITING_PAYMENT | IN_REVIEW | PAID | REJECTED
-  paymentMethod String     @default("PAYPAY") // PAYPAY | UNITEL
-  reference     String? // referência de pagamento (número da conta do produtor)
-  paymentDate   String? // data do pagamento declarada pelo cliente (YYYY-MM-DD)
+  product       Product   @relation(fields: [productId], references: [id])
+  buyerName     String
+  buyerEmail    String
+  buyerPhone    String?
+  productKz     Int       @default(0)
+  bumpKz        Int       @default(0)
+  discountKz    Int       @default(0)
+  totalKz       Int       @default(0)
+  status        String    @default("PENDING") // PENDING | PROOF_SENT | APPROVED | REJECTED
+  provider      String    @default("PAYPAY") // PAYPAY | EKWANZA | MULTICAIXA
+  entity        String
+  reference     String
+  proofName     String?
+  proofUrl      String?
   utmSource     String?
   utmMedium     String?
   utmCampaign   String?
   utmContent    String?
   utmTerm       String?
-  proofImage    String? // comprovativo (data URL ou path)
-  customData    String? // JSON: respostas dos campos personalizados do checkout
-  aiAnalysis    String? // resultado da análise IA do comprovativo
-  aiConfidence  Float?
-  createdAt     DateTime   @default(now())
-  paidAt        DateTime?
-
-  @@index([ownerId])
-  @@index([ownerId, status])
-  @@index([productId])
-  @@index([customerId])
-  @@index([bumpId])
-  @@index([status])
-  @@index([createdAt])
-  @@map("Order")
+  srcParam      String?
+  sckParam      String?
+  rejectReason  String?
+  createdAt     DateTime  @default(now())
+  reviewedAt    DateTime?
 }
 
-model PaymentMethod {
-  id            String   @id @default(cuid())
-  userId        String
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  type          String // PAYPAY | UNITEL
-  accountName   String
-  accountNumber String
-  instructions  String?
-  active        Boolean  @default(true)
-  createdAt     DateTime @default(now())
+model Subscription {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan      String   @default("TRIAL") // TRIAL | STARTER | PRO | BUSINESS
+  status    String   @default("TRIALING") // TRIALING | ACTIVE | EXPIRED | SUSPENDED
+  startedAt DateTime @default(now())
+  expiresAt DateTime
+}
 
-  @@index([userId])
-  @@map("PaymentMethod")
+model SubscriptionPayment {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan       String
+  amountKz   Int
+  provider   String    @default("PAYPAY")
+  entity     String
+  reference  String
+  proofName  String?
+  proofUrl   String?
+  status     String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  createdAt  DateTime  @default(now())
+  reviewedAt DateTime?
+}
+
+model Integration {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider    String // PAYPAY | EKWANZA | MULTICAIXA | META_PIXEL | UTMIFY
+  accountName String?
+  entity      String?
+  reference   String?
+  pixelId     String?
+  accessToken String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, provider])
 }
 
 model Webhook {
-  id        String       @id @default(cuid())
-  userId    String
-  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  url       String
-  events    String       @default("order.paid") // order.paid,order.rejected,order.created
-  secret    String
-  active    Boolean      @default(true)
-  createdAt DateTime     @default(now())
-  logs      WebhookLog[]
-
-  @@index([userId])
-  @@map("Webhook")
-}
-
-model WebhookLog {
   id        String   @id @default(cuid())
-  webhookId String
-  webhook   Webhook  @relation(fields: [webhookId], references: [id], onDelete: Cascade)
-  event     String
-  payload   String
-  status    Int?
+  plan      String // STARTER | PRO | BUSINESS
+  url       String
+  secret    String?
+  events    String   @default("order.approved,subscription.approved")
+  active    Boolean  @default(true)
   createdAt DateTime @default(now())
-
-  @@index([webhookId])
-  @@map("WebhookLog")
+  updatedAt DateTime @updatedAt
 }
 
 model Notification {
@@ -197,66 +161,17 @@ model Notification {
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   title     String
-  message   String
-  type      String   @default("INFO") // INFO | ORDER | SALE | SYSTEM
+  body      String?
+  kind      String   @default("INFO") // INFO | ORDER | SUBSCRIPTION | ALERT
   read      Boolean  @default(false)
   createdAt DateTime @default(now())
-
-  @@index([userId])
-  @@index([userId, read])
-  @@map("Notification")
-}
-
-model CourseModule {
-  id        String   @id @default(cuid())
-  productId String
-  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  title     String
-  order     Int      @default(0)
-  lessons   Lesson[]
-
-  @@index([productId])
-  @@map("CourseModule")
-}
-
-model Lesson {
-  id       String       @id @default(cuid())
-  moduleId String
-  module   CourseModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
-  title    String
-  content  String // URL de vídeo/texto descritivo
-  type     String       @default("VIDEO") // VIDEO | TEXT | PDF
-  order    Int          @default(0)
-
-  @@index([moduleId])
-  @@map("Lesson")
 }
 
 model AuditLog {
   id        String   @id @default(cuid())
-  actorId   String
-  actor     User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
   action    String
-  target    String?
   meta      String?
   createdAt DateTime @default(now())
-
-  @@index([actorId])
-  @@index([action])
-  @@map("AuditLog")
-}
-
-model TrackingEvent {
-  id        String   @id @default(cuid())
-  productId String
-  event     String // PageView, InitiateCheckout, Purchase
-  orderId   String?
-  utmSource String?
-  utmMedium String?
-  createdAt DateTime @default(now())
-
-  @@index([productId])
-  @@index([event])
-  @@index([orderId])
-  @@map("TrackingEvent")
 }
