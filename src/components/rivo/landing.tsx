@@ -1,6 +1,6 @@
 'use client'
 
-import { ArrowRight, Bot, Check, FileDown, Layers, MousePointerClick, Radar, Wallet, Zap } from 'lucide-react'
+import { ArrowRight, Bot, Check, Code, FileDown, Layers, MousePointerClick, Radar, Wallet, Zap } from 'lucide-react'
 import { Logo, ShinyCta, LandingFooter, RivoBackground } from '@/components/rivo/chrome'
 import { PLANS, kz } from '@/lib/rivo'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
