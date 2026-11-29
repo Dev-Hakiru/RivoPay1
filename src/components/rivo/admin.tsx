@@ -6,14 +6,17 @@ import {
   Bell,
   Check,
   FileSearch,
+  FileText,
   Gem,
   LogOut,
+  Loader2,
   Package,
   Plug,
   RefreshCw,
   ScrollText,
   ShieldCheck,
   ShoppingCart,
+  Sparkles,
   Trash2,
   Users,
   X,
@@ -31,9 +34,13 @@ import {
   apiSend,
   downloadCsv,
   type AdminOverview,
+  type AdminProduct,
+  type OrderFull,
   type OrderRow,
   type SessionUser,
+  type WebhookDeliveryRow,
 } from '@/components/rivo/api'
+import { AiAnalysisPanel, AiVerdictBadge } from '@/components/rivo/ai-panel'
 import { PLANS, fmtDate, fmtDateTime, kz, planLabel, providerLabel, statusLabel } from '@/lib/rivo'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -44,13 +51,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 
-type AdminSection = 'sellers' | 'subscriptions' | 'orders' | 'reports' | 'webhooks' | 'audit' | 'notifications' | 'profile'
+type AdminSection = 'sellers' | 'products' | 'orders' | 'subscriptions' | 'reports' | 'webhooks' | 'audit' | 'notifications' | 'profile'
 
 const NAV: Array<{ id: AdminSection; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: 'reports', label: 'Dashboard', icon: FileSearch },
+  { id: 'orders', label: 'Encomendas', icon: ShoppingCart },
+  { id: 'products', label: 'Produtos', icon: Package },
   { id: 'sellers', label: 'Vendedores', icon: Users },
   { id: 'subscriptions', label: 'Assinaturas', icon: Gem },
-  { id: 'orders', label: 'Encomendas', icon: ShoppingCart },
-  { id: 'reports', label: 'Relatorios', icon: FileSearch },
   { id: 'webhooks', label: 'Webhooks', icon: Plug },
   { id: 'audit', label: 'Auditoria', icon: ScrollText },
   { id: 'notifications', label: 'Notificacoes', icon: Bell },
@@ -76,7 +84,7 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export function AdminApp({ user, onLogout, initialSection }: { user: SessionUser; onLogout: () => void; initialSection?: AdminSection }) {
-  const [section, setSection] = useState<AdminSection>(initialSection ?? 'sellers')
+  const [section, setSection] = useState<AdminSection>(initialSection ?? 'reports')
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
   return (
@@ -123,6 +131,7 @@ export function AdminApp({ user, onLogout, initialSection }: { user: SessionUser
 
         <main className="flex-1 min-w-0 px-4 sm:px-6 py-6">
           {section === 'sellers' && <SellersSection />}
+          {section === 'products' && <AdminProductsSection />}
           {section === 'subscriptions' && <SubscriptionsSection />}
           {section === 'orders' && <AdminOrdersSection />}
           {section === 'reports' && <ReportsSection />}
@@ -330,6 +339,9 @@ function AdminOrdersSection() {
   const [loading, setLoading] = useState(true)
   const [status, setStatus] = useState('all')
   const [q, setQ] = useState('')
+  const [detail, setDetail] = useState<OrderFull | null>(null)
+  const [rejectReason, setRejectReason] = useState('')
+  const [acting, setActing] = useState(false)
 
   async function load() {
     setLoading(true)
@@ -348,10 +360,32 @@ function AdminOrdersSection() {
     void load()
   }, [status])
 
-  async function patch(id: string, action: 'approve' | 'reject') {
-    await apiSend(`/api/orders/${id}`, 'PATCH', { action, reason: 'Recusado pela equipa RIVO.' })
-    toast({ title: action === 'approve' ? 'Encomenda aprovada' : 'Encomenda recusada' })
-    await load()
+  async function openDetail(id: string) {
+    try {
+      const data = await apiGet<{ order: OrderFull }>(`/api/orders/${id}`)
+      setDetail(data.order)
+      setRejectReason('')
+    } catch {
+      toast({ title: 'Erro ao abrir encomenda', variant: 'destructive' })
+    }
+  }
+
+  async function act(action: 'approve' | 'reject') {
+    if (!detail) return
+    setActing(true)
+    try {
+      await apiSend(`/api/orders/${detail.id}`, 'PATCH', { action, reason: rejectReason })
+      toast({
+        title: action === 'approve' ? 'Encomenda aprovada' : 'Encomenda recusada',
+        description: action === 'approve' ? 'Webhooks, Meta CAPI e UTMify disparados para o vendedor.' : undefined,
+      })
+      setDetail(null)
+      await load()
+    } catch (e) {
+      toast({ title: 'Erro', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setActing(false)
+    }
   }
 
   return (
@@ -410,10 +444,19 @@ function AdminOrdersSection() {
 
       {loading ? (
         <p className="text-sm text-zinc-500">A carregar encomendas...</p>
+      ) : orders.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-white/15 p-12 text-center">
+          <ShoppingCart className="w-10 h-10 text-zinc-700 mx-auto mb-3" />
+          <p className="text-zinc-400">Nenhuma encomenda encontrada com estes filtros.</p>
+        </div>
       ) : (
         <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[36rem] overflow-y-auto thin-scroll">
           {orders.map((o) => (
-            <div key={o.id} className="flex flex-col md:flex-row md:items-center gap-2 md:gap-3 p-4 border-b border-white/5 last:border-0">
+            <button
+              key={o.id}
+              onClick={() => void openDetail(o.id)}
+              className="w-full flex flex-col md:flex-row md:items-center gap-2 md:gap-3 p-4 border-b border-white/5 last:border-0 text-left hover:bg-white/[0.03] transition-colors"
+            >
               <span className="text-xs text-zinc-600 font-mono w-14">#{o.number}</span>
               <div className="flex-1 min-w-0">
                 <p className="text-sm text-white font-medium truncate">
@@ -422,19 +465,177 @@ function AdminOrdersSection() {
                 <p className="text-xs text-zinc-500 truncate">{o.buyerName} &middot; {o.buyerEmail}</p>
               </div>
               <span className="text-sm text-white font-semibold font-manrope whitespace-nowrap">{kz(o.totalKz)}</span>
+              {o.aiVerdict ? <AiVerdictBadge verdict={o.aiVerdict} /> : null}
               <StatusBadge status={o.status} />
               <span className="text-xs text-zinc-600 whitespace-nowrap hidden lg:block">{fmtDate(o.createdAt)}</span>
-              <div className="flex gap-1.5">
-                {o.status !== 'APPROVED' && (
-                  <Button size="sm" className="bg-[#ef233c] hover:bg-red-700 text-white h-7 text-xs" onClick={() => void patch(o.id, 'approve')}>
-                    Aprovar
-                  </Button>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <Dialog open={Boolean(detail)} onOpenChange={(v) => !v && setDetail(null)}>
+        <DialogContent className="bg-black border-white/10 text-white max-w-xl max-h-[88vh] overflow-y-auto thin-scroll">
+          {detail && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="font-manrope flex items-center gap-3">
+                  Encomenda #{detail.number} <StatusBadge status={detail.status} />
+                </DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4 text-sm">
+                <div className="grid grid-cols-2 gap-3 text-zinc-300">
+                  <div><p className="text-zinc-600 text-xs">Produto</p>{detail.productTitle ?? ''}</div>
+                  <div><p className="text-zinc-600 text-xs">Vendedor</p>{detail.sellerName ?? '-'}</div>
+                  <div><p className="text-zinc-600 text-xs">Total</p><span className="font-bold text-white font-manrope">{kz(detail.totalKz)}</span></div>
+                  <div><p className="text-zinc-600 text-xs">Comprador</p>{detail.buyerName} {detail.buyerEmail ? `(${detail.buyerEmail})` : ''}</div>
+                  <div><p className="text-zinc-600 text-xs">Metodo</p>{providerLabel(detail.provider)}</div>
+                  <div><p className="text-zinc-600 text-xs">Pagamento</p>Ent. {detail.entity} / Ref. {detail.reference}</div>
+                </div>
+
+                {detail.proofUrl && detail.proofUrl.startsWith('data:image') && (
+                  <AiAnalysisPanel order={detail} onChanged={() => void openDetail(detail.id)} />
                 )}
-                {o.status !== 'REJECTED' && o.status !== 'APPROVED' && (
-                  <Button size="sm" variant="outline" className="border-white/15 bg-white/5 text-zinc-300 h-7 text-xs" onClick={() => void patch(o.id, 'reject')}>
-                    Recusar
-                  </Button>
+
+                {detail.proofUrl && (
+                  <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                    <p className="text-xs uppercase tracking-widest text-zinc-500 mb-2 font-manrope">
+                      Comprovativo {detail.proofName ? `(${detail.proofName})` : ''}
+                    </p>
+                    {detail.proofUrl.startsWith('data:image') ? (
+                      <img src={detail.proofUrl} alt="Comprovativo de pagamento" className="max-h-72 rounded-lg border border-white/10" />
+                    ) : (
+                      <a href={detail.proofUrl} target="_blank" rel="noopener noreferrer" className="text-[#ef233c] underline underline-offset-4 text-sm">
+                        Abrir comprovativo (PDF)
+                      </a>
+                    )}
+                  </div>
                 )}
+
+                {detail.rejectReason && (
+                  <div className="rounded-lg border border-red-900 bg-red-950/40 p-3 text-red-200 text-xs">
+                    Motivo da recusa: {detail.rejectReason}
+                  </div>
+                )}
+
+                {(detail.status === 'PROOF_SENT' || detail.status === 'PENDING' || detail.status === 'REJECTED') && (
+                  <div className="space-y-2 pt-2 border-t border-white/10">
+                    <Input
+                      className="bg-white/5 border-white/10"
+                      placeholder="Motivo (apenas ao recusar)"
+                      value={rejectReason}
+                      onChange={(e) => setRejectReason(e.target.value)}
+                    />
+                    <div className="flex gap-2">
+                      <Button className="flex-1 bg-[#ef233c] hover:bg-red-700 text-white" disabled={acting} onClick={() => void act('approve')}>
+                        <Check className="w-4 h-4 mr-1" /> Aprovar
+                      </Button>
+                      <Button className="flex-1 border border-white/15 bg-white/5 hover:bg-white/10 text-zinc-300" disabled={acting} onClick={() => void act('reject')}>
+                        <X className="w-4 h-4 mr-1" /> Recusar
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+/* ================= Produtos (todas as lojas) ================= */
+
+function AdminProductsSection() {
+  const { toast } = useToast()
+  const [products, setProducts] = useState<AdminProduct[]>([])
+  const [loading, setLoading] = useState(true)
+  const [q, setQ] = useState('')
+
+  async function load() {
+    setLoading(true)
+    try {
+      const data = await apiGet<{ products: AdminProduct[] }>('/api/admin/products')
+      setProducts(data.products)
+    } catch (e) {
+      toast({ title: 'Erro ao carregar produtos', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void load()
+  }, [])
+
+  async function toggleActive(p: AdminProduct) {
+    await apiSend(`/api/products/${p.id}`, 'PATCH', { active: !p.active })
+    await load()
+  }
+
+  async function remove(p: AdminProduct) {
+    await apiSend(`/api/products/${p.id}`, 'DELETE')
+    toast({ title: 'Produto removido' })
+    await load()
+  }
+
+  const filtered = q.trim()
+    ? products.filter((p) =>
+        `${p.title} ${p.sellerName} ${p.sellerEmail} ${p.category}`.toLowerCase().includes(q.trim().toLowerCase()),
+      )
+    : products
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-2xl font-bold font-manrope text-white">Produtos (todas as lojas)</h2>
+        <p className="text-sm text-zinc-500">{products.length} produtos publicados na plataforma.</p>
+      </div>
+
+      <Input
+        className="bg-white/5 border-white/10 max-w-md"
+        placeholder="Pesquisar por produto ou vendedor"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+
+      {loading ? (
+        <p className="text-sm text-zinc-500">A carregar produtos...</p>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-white/15 p-12 text-center">
+          <Package className="w-10 h-10 text-zinc-700 mx-auto mb-3" />
+          <p className="text-zinc-400">Nenhum produto encontrado.</p>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[36rem] overflow-y-auto thin-scroll">
+          {filtered.map((p) => (
+            <div key={p.id} className="flex flex-col md:flex-row md:items-center gap-3 p-4 border-b border-white/5 last:border-0">
+              {p.coverUrl?.startsWith('data:image') ? (
+                <img src={p.coverUrl} alt={`Capa de ${p.title}`} className="w-12 h-12 rounded-lg object-cover border border-white/10" />
+              ) : (
+                <div className="w-12 h-12 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center">
+                  <Package className="w-5 h-5 text-zinc-600" />
+                </div>
+              )}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="font-semibold text-white font-manrope truncate">{p.title}</p>
+                  <Badge variant="outline" className="border-white/15 text-zinc-400 text-[10px]">{p.category}</Badge>
+                  {p.active ? (
+                    <Badge className="bg-[#ef233c]/15 text-red-200 border border-[#ef233c]/40 text-[10px]">Activo</Badge>
+                  ) : (
+                    <Badge variant="outline" className="border-white/15 text-zinc-500 text-[10px]">Inactivo</Badge>
+                  )}
+                </div>
+                <p className="text-xs text-zinc-500 mt-0.5 truncate">
+                  {p.sellerName} ({p.sellerEmail}) &middot; {kz(p.promoPriceKz ?? p.priceKz)} &middot; {p._count?.orders ?? 0} encomendas
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Switch checked={p.active} onCheckedChange={() => void toggleActive(p)} aria-label="Activar produto" />
+                <Button variant="ghost" size="icon" className="text-zinc-500 hover:text-red-400" onClick={() => void remove(p)} aria-label="Remover produto">
+                  <Trash2 className="w-4 h-4" />
+                </Button>
               </div>
             </div>
           ))}
@@ -464,7 +665,7 @@ function ReportsSection() {
             {[
               { label: 'Receita dos planos', value: kz(data?.stats.planRevenueKz ?? 0), hint: 'Soma de todos os pagamentos de planos aprovados' },
               { label: 'Conversao para plano pago', value: String(data?.stats.convertedUsers ?? 0), hint: 'Vendedores com pagamento aprovado' },
-              { label: 'Activações de assinaturas', value: String(data?.stats.activeSubs ?? 0), hint: 'Assinaturas pagas dentro da validade' },
+              { label: 'Activacões de assinaturas', value: String(data?.stats.activeSubs ?? 0), hint: 'Assinaturas pagas dentro da validade' },
               { label: 'GMV aprovado', value: kz(data?.stats.gmvKz ?? 0), hint: `${data?.stats.ordersApproved ?? 0} de ${data?.stats.ordersCount ?? 0} encomendas` },
             ].map((c) => (
               <div key={c.label} className="rounded-xl border border-white/10 bg-white/[0.02] p-5">
@@ -506,6 +707,43 @@ function ReportsSection() {
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+function WebhookDeliveriesList() {
+  const [deliveries, setDeliveries] = useState<WebhookDeliveryRow[]>([])
+  useEffect(() => {
+    apiGet<{ deliveries: WebhookDeliveryRow[] }>('/api/webhooks')
+      .then((d) => setDeliveries(d.deliveries ?? []))
+      .catch(() => {})
+  }, [])
+  if (deliveries.length === 0) return null
+  return (
+    <div className="rounded-xl border border-white/10 bg-white/[0.02]">
+      <div className="p-4 border-b border-white/5 flex items-center justify-between">
+        <h3 className="font-semibold font-manrope text-white">Ultimas entregas (disparos reais)</h3>
+        <Sparkles className="w-4 h-4 text-[#ef233c]" />
+      </div>
+      <div className="max-h-72 overflow-y-auto thin-scroll">
+        {deliveries.map((d) => (
+          <div key={d.id} className="flex items-center gap-3 p-3 border-b border-white/5 last:border-0 text-xs">
+            <span
+              className={`inline-flex px-2 py-0.5 rounded-full border font-semibold whitespace-nowrap ${
+                d.status === 'SUCCESS'
+                  ? 'bg-green-500/15 text-green-300 border-green-500/40'
+                  : 'bg-red-950/50 text-red-300 border-red-900'
+              }`}
+            >
+              {d.status === 'SUCCESS' ? `OK ${d.statusCode ?? ''}` : `FALHOU ${d.statusCode ?? ''}`}
+            </span>
+            <Badge variant="outline" className="border-white/15 text-zinc-400 text-[10px] w-fit shrink-0">{d.event}</Badge>
+            <span className="text-zinc-400 truncate flex-1 font-mono">{d.webhook?.url ?? ''}</span>
+            {d.error && <span className="text-red-400 truncate max-w-40 hidden md:block" title={d.error}>{d.error}</span>}
+            <span className="text-zinc-600 whitespace-nowrap">{fmtDateTime(d.createdAt)}</span>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -580,6 +818,8 @@ function WebhooksSection() {
           ))}
         </div>
       )}
+
+      <WebhookDeliveriesList />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="bg-black border-white/10 text-white max-w-md">
