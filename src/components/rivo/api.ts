@@ -1,0 +1,269 @@
+// Client-side API helpers + shared types for RIVO.
+
+export type SessionUser = {
+  id: string
+  name: string
+  email: string
+  phone: string | null
+  role: string
+}
+
+export type Subscription = {
+  id: string
+  plan: string
+  status: string
+  startedAt: string
+  expiresAt: string
+}
+
+export type Product = {
+  id: string
+  sellerId: string
+  title: string
+  headline: string | null
+  description: string | null
+  category: string
+  productType: string
+  priceKz: number
+  promoPriceKz: number | null
+  coverUrl: string | null
+  bannerUrl: string | null
+  fileUrl?: string | null
+  fileName?: string | null
+  deliveryLink: string | null
+  active: boolean
+  createdAt: string
+  _count?: { bumps: number; orders: number }
+}
+
+export type Bump = {
+  id: string
+  productId: string
+  title: string
+  description: string | null
+  priceKz: number
+  active: boolean
+}
+
+export type OrderRow = {
+  id: string
+  number: number
+  sellerName?: string
+  productTitle: string
+  buyerName: string
+  buyerEmail: string
+  buyerPhone?: string | null
+  totalKz: number
+  status: string
+  provider: string
+  createdAt: string
+  reviewedAt?: string | null
+  utmSource?: string | null
+  utmMedium?: string | null
+  utmCampaign?: string | null
+  utmContent?: string | null
+  utmTerm?: string | null
+  srcParam?: string | null
+  sckParam?: string | null
+}
+
+export type OrderFull = OrderRow & {
+  entity: string
+  reference: string
+  productKz: number
+  bumpKz: number
+  discountKz: number
+  proofName: string | null
+  proofUrl: string | null
+  rejectReason: string | null
+}
+
+export type Metrics = {
+  period: number
+  approvedKz: number
+  approvedCount: number
+  pendingCount: number
+  ordersCount: number
+  series: Array<{ date: string; count: number; kz: number }>
+  topProducts: Array<{ title: string; count: number; kz: number }>
+  recentOrders: Array<{
+    id: string
+    number: number
+    productTitle: string
+    buyerName: string
+    totalKz: number
+    status: string
+    createdAt: string
+  }>
+  subscription: Subscription | null
+  productsCount: number
+  bumpsCount: number
+}
+
+export type Integration = {
+  id: string
+  provider: string
+  accountName: string | null
+  entity: string | null
+  reference: string | null
+  pixelId: string | null
+  accessToken: string | null
+  active: boolean
+}
+
+export type SubscriptionPayment = {
+  id: string
+  userId?: string
+  userName?: string
+  userEmail?: string
+  plan: string
+  amountKz: number
+  provider: string
+  entity: string
+  reference: string
+  proofName: string | null
+  proofUrl: string | null
+  status: string
+  createdAt: string
+  reviewedAt: string | null
+}
+
+export type Customer = {
+  email: string
+  name: string
+  phone: string | null
+  ordersCount: number
+  approvedCount: number
+  totalKz: number
+  lastOrderAt: string
+}
+
+export type AdminOverview = {
+  sellers: Array<{
+    id: string
+    name: string
+    email: string
+    createdAt: string
+    subscription: Subscription | null
+    productsCount: number
+    approvedOrders: number
+    approvedKz: number
+  }>
+  subPayments: SubscriptionPayment[]
+  stats: {
+    sellers: number
+    activeSubs: number
+    trialSubs: number
+    expiredSubs: number
+    convertedUsers: number
+    planRevenueKz: number
+    ordersCount: number
+    ordersApproved: number
+    gmvKz: number
+  }
+  reports: {
+    revenueByPlan: Array<{ plan: string; kz: number; count: number }>
+    ordersByDay: Array<{ date: string; count: number }>
+  }
+  audits: Array<{
+    id: string
+    action: string
+    meta: string | null
+    actorName: string
+    createdAt: string
+  }>
+  webhooks: Array<{
+    id: string
+    plan: string
+    url: string
+    secret: string | null
+    events: string
+    active: boolean
+  }>
+}
+
+export type NotificationItem = {
+  id: string
+  title: string
+  body: string | null
+  kind: string
+  read: boolean
+  createdAt: string
+}
+
+export type CheckoutProduct = {
+  id: string
+  title: string
+  headline: string | null
+  description: string | null
+  category: string
+  productType: string
+  priceKz: number
+  promoPriceKz: number | null
+  coverUrl: string | null
+  bannerUrl: string | null
+  sellerName: string
+}
+
+export type PublicBump = { id: string; title: string; description: string | null; priceKz: number }
+
+export type CreatedOrder = {
+  id: string
+  number: number
+  status: string
+  provider: string
+  entity: string
+  reference: string
+  productKz: number
+  bumpKz: number
+  discountKz: number
+  totalKz: number
+}
+
+async function readError(res: Response): Promise<string> {
+  try {
+    const data = (await res.json()) as { error?: string }
+    return data.error ?? `Erro ${res.status}`
+  } catch {
+    return `Erro ${res.status}`
+  }
+}
+
+export async function apiGet<T>(url: string): Promise<T> {
+  const res = await fetch(url, { cache: 'no-store' })
+  if (!res.ok) throw new Error(await readError(res))
+  return (await res.json()) as T
+}
+
+export async function apiSend<T>(url: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(await readError(res))
+  return (await res.json()) as T
+}
+
+export function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('Nao foi possivel ler o ficheiro.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+export function downloadCsv(filename: string, rows: Array<Record<string, unknown>>) {
+  if (rows.length === 0) return
+  const headers = Object.keys(rows[0])
+  const escape = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const csv = [headers.join(','), ...rows.map((r) => headers.map((h) => escape(r[h])).join(','))].join('\n')
+  const blob = new Blob(["\uFEFF" + csv], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
