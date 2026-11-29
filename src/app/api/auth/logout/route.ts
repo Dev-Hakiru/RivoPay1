@@ -1,6 +1,10 @@
-import { clearSessionCookieOn } from "@/lib/auth";
-import { ok } from "@/lib/api";
+import { destroySession, handleRouteError } from '@/lib/session'
 
 export async function POST() {
-  return clearSessionCookieOn(ok({ ok: true }));
+  try {
+    await destroySession()
+    return Response.json({ ok: true })
+  } catch (err) {
+    return handleRouteError(err)
+  }
 }

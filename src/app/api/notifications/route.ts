@@ -1,41 +1,27 @@
-import { NextRequest } from "next/server";
-import { db, requireAuth } from "@/lib/auth";
-import { err, ok } from "@/lib/api";
-import { readJson, str } from "@/lib/body";
+import { db } from '@/lib/db'
+import { requireUser, handleRouteError } from '@/lib/session'
 
-export async function GET(req: NextRequest) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
-
-  const notifications = await db.notification.findMany({
-    where: { userId: auth.user.id },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-  });
-
-  return ok({ notifications });
+export async function GET() {
+  try {
+    const user = await requireUser()
+    const notifications = await db.notification.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    })
+    const unread = notifications.filter((n) => !n.read).length
+    return Response.json({ notifications, unread })
+  } catch (err) {
+    return handleRouteError(err)
+  }
 }
 
-export async function POST(req: NextRequest) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
-  const { user } = auth;
-
-  const body = await readJson(req);
-  const id = body ? str(body.id) : "";
-
-  if (id) {
-    const notification = await db.notification.findFirst({
-      where: { id, userId: user.id },
-    });
-    if (!notification) return err("Notificação não encontrada", 404);
-    await db.notification.update({ where: { id }, data: { read: true } });
-  } else {
-    await db.notification.updateMany({
-      where: { userId: user.id, read: false },
-      data: { read: true },
-    });
+export async function PATCH() {
+  try {
+    const user = await requireUser()
+    await db.notification.updateMany({ where: { userId: user.id, read: false }, data: { read: true } })
+    return Response.json({ ok: true })
+  } catch (err) {
+    return handleRouteError(err)
   }
-
-  return ok({ ok: true });
 }

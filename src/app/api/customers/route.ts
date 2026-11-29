@@ -1,22 +1,53 @@
-import { NextRequest } from "next/server";
-import { db, requireAuth } from "@/lib/auth";
-import { ok } from "@/lib/api";
+import { db } from '@/lib/db'
+import { requireUser, handleRouteError } from '@/lib/session'
 
-export async function GET(req: NextRequest) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
+export async function GET() {
+  try {
+    const user = await requireUser()
+    const orders = await db.order.findMany({
+      where: { sellerId: user.id },
+      orderBy: { createdAt: 'desc' },
+    })
 
-  const rows = await db.customer.findMany({
-    where: { ownerId: auth.user.id },
-    include: { orders: { orderBy: { createdAt: "desc" } } },
-    orderBy: { createdAt: "desc" },
-  });
+    const map = new Map<string, {
+      email: string
+      name: string
+      phone: string | null
+      ordersCount: number
+      approvedCount: number
+      totalKz: number
+      lastOrderAt: Date
+    }>()
 
-  const customers = rows.map(({ orders, ...customer }) => ({
-    ...customer,
-    orders,
-    _count: { orders: orders.length },
-  }));
+    for (const o of orders) {
+      const cur = map.get(o.buyerEmail)
+      if (!cur) {
+        map.set(o.buyerEmail, {
+          email: o.buyerEmail,
+          name: o.buyerName,
+          phone: o.buyerPhone,
+          ordersCount: 1,
+          approvedCount: o.status === 'APPROVED' ? 1 : 0,
+          totalKz: o.status === 'APPROVED' ? o.totalKz : 0,
+          lastOrderAt: o.createdAt,
+        })
+      } else {
+        cur.ordersCount += 1
+        if (o.status === 'APPROVED') {
+          cur.approvedCount += 1
+          cur.totalKz += o.totalKz
+        }
+        if (o.createdAt.getTime() > cur.lastOrderAt.getTime()) {
+          cur.lastOrderAt = o.createdAt
+          cur.name = o.buyerName
+          cur.phone = o.buyerPhone
+        }
+      }
+    }
 
-  return ok({ customers });
+    const customers = Array.from(map.values()).sort((a, b) => b.totalKz - a.totalKz)
+    return Response.json({ customers })
+  } catch (err) {
+    return handleRouteError(err)
+  }
 }

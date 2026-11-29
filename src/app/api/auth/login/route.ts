@@ -1,44 +1,20 @@
-import { NextRequest } from "next/server";
-import bcrypt from "bcryptjs";
-import { attachSessionCookie, createSessionToken, db } from "@/lib/auth";
-import { err, ok, resolvePlanState } from "@/lib/api";
-import { readJson, str } from "@/lib/body";
+import { db } from '@/lib/db'
+import { createSession, verifyPassword, jsonError, handleRouteError } from '@/lib/session'
 
-export async function POST(req: NextRequest) {
-  const body = await readJson(req);
-  const email = str(body?.email).toLowerCase();
-  const password = typeof body?.password === "string" ? body.password : "";
+export async function POST(req: Request) {
+  try {
+    const body = (await req.json()) as { email?: string; password?: string }
+    const email = (body.email ?? '').trim().toLowerCase()
+    const password = body.password ?? ''
+    if (!email || !password) return jsonError('Preenche o email e a password.')
 
-  if (!email || !password) {
-    return err("Email e palavra-passe são obrigatórios");
+    const user = await db.user.findUnique({ where: { email } })
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      return jsonError('Credenciais incorrectas.', 401)
+    }
+    await createSession(user.id)
+    return Response.json({ ok: true, user: { id: user.id, name: user.name, email: user.email, role: user.role } })
+  } catch (err) {
+    return handleRouteError(err)
   }
-
-  const found = await db.user.findUnique({ where: { email } });
-  if (!found) {
-    return err("Credenciais inválidas", 401);
-  }
-
-  const match = await bcrypt.compare(password, found.password);
-  if (!match) {
-    return err("Credenciais inválidas", 401);
-  }
-
-  const state = resolvePlanState(found.plan, found.planExpiresAt);
-  const user = {
-    id: found.id,
-    name: found.name,
-    email: found.email,
-    role: found.role,
-    plan: found.plan,
-    planExpired: state.expired,
-    planExpiresAt: found.planExpiresAt,
-    trialUsed: found.trialUsed,
-  };
-
-  // O token vai no cookie E no corpo da resposta (fallback Bearer para iframes
-  // onde cookies de terceiros são bloqueados).
-  const token = await createSessionToken(user);
-  const response = ok({ user, token });
-  attachSessionCookie(response, token);
-  return response;
 }
