@@ -1,59 +1,64 @@
-# RIVO
+# RIVO — Vende mais. Gere tudo num so lugar.
 
-Plataforma de venda de produtos digitais em Angola — checkout em Kwanzas (AOA), aprovação manual de comprovativos (Multicaixa Express, TPA, transferência), área de membros, order bumps, painel de produtor e de administrador.
+Plataforma SaaS para venda de produtos digitais em Angola, inspirada no modelo KuboPay: checkout por referencia (PayPay / E-Kwanza), comprovativo manual, aprovacao pelo vendedor e entrega automatica — sem comissao por venda, apenas mensalidade.
 
 ## Stack
 
-- **Next.js 16** (App Router) + **TypeScript 5**
-- **Tailwind CSS 4** + **shadcn/ui** (New York) + **Lucide** icons
-- **Prisma** + **PostgreSQL** (Supabase) com RLS nas tabelas de aplicação
-- Auth por JWT (cookie + `Authorization: Bearer` fallback para iframes)
+- **Next.js 16** (App Router, SPA de rota unica `/`)
+- **TypeScript** + **Tailwind CSS 4** + **shadcn/ui** (tema red-noir permanente)
+- **Prisma ORM** + **SQLite** (ficheiro local `db/custom.db`)
+- Sessoes httpOnly por cookie (`rivo_session`, 30 dias) e hash de password scrypt
+
+## Funcionalidades
+
+- **Produtores**: dashboard com metricas, produtos com capa/banner/ficheiro privado, order bumps, vendas com aprovacao/recusa de comprovativos, clientes agregados, tracking UTM + Meta Pixel + UTMify, integracoes de pagamento, assinatura por referencia
+- **Checkout publico** (`/?p=<productId>`): oferta de saida com 50% validada no servidor, bumps com preco normal, entidade + referencia de 9 digitos, upload de comprovativo (imagem/PDF ate 10 MB)
+- **Estado da encomenda** (`/?o=<orderId>`): actualizacao automatica a cada 15 s, entrega desbloqueada apos aprovacao
+- **Consola de administrador**: vendedores, aprovacao de pagamentos de assinatura, relatorios de receita por plano, webhooks por plano, auditoria
+
+## Comecar
+
+```bash
+bun install
+bun run db:push          # cria db/custom.db a partir do schema Prisma
+bun run prisma/seed.ts   # dados de demonstracao
+bun run dev              # http://localhost:3000
+```
+
+### Contas de demonstracao (apos seed)
+
+| Conta | Email | Password |
+| --- | --- | --- |
+| Administrador | `admin@rivo.ao` | `admin1234` |
+| Produtor (plano Pro activo) | `demo@rivo.ao` | `demo1234` |
+| Produtor (teste gratuito) | `carlos@rivo.ao` | `carlos1234` |
+
+## Teste E2E de fumaca
+
+```bash
+bun run scripts/smoke.ts
+```
+
+Percorre 10 passos: login, catalogo, produto publico, oferta de saida, checkout com bump e UTM, envio de comprovativo, aprovacao pelo produtor, entrega, metricas e overview de administrador.
 
 ## Estrutura
 
 ```
-src/app/api/        API routes (auth, produtos, encomendas, checkout, admin, upload…)
-src/components/     views SPA (landing, auth, producer, checkout, admin…) + ui shadcn
-src/lib/            auth, db (Prisma + auto-heal Supabase), client, payment-catalog
-prisma/             schema (Supabase) + schema local SQLite + seed
-supabase/migrations SQL de migração + RLS
-scripts/            import/export de dados, db-push, criação de admins
+src/
+  app/page.tsx            # router SPA (?p= checkout, ?o= encomenda, resto por role)
+  app/globals.css         # tema red-noir (Tailwind 4 @theme inline)
+  app/api/                # 24 rotas REST (auth, produtos, checkout, encomendas, ...)
+  components/rivo/        # landing, checkout, chrome, producer, admin, api client
+  components/ui/          # componentes shadcn/ui
+  lib/                    # db (Prisma), session (scrypt + cookies), rivo (constantes)
+prisma/                   # schema SQLite + seed de demonstracao
+scripts/smoke.ts          # teste E2E de fumaca
 ```
 
-## Variáveis de ambiente
+## Variaveis de ambiente
 
-| Variável | Descrição |
-|---|---|
-| `DATABASE_URL` | String de conexão PostgreSQL (Supabase pooler) |
-| `AUTH_SECRET` | Segredo de assinatura dos JWT |
+Copiar `.env.example` para `.env`:
 
-Exemplo em `.env.example`.
-
-## Correr localmente
-
-```bash
-bun install
-bunx prisma db push
-bun run dev
 ```
-
-## Criar conta de administrador
-
-```bash
-bun scripts/create-admin.mjs "Nome" "email@exemplo.com" "SenhaForte123!"
+DATABASE_URL=file:./db/custom.db
 ```
-
-Idempotente: cria ou promove a conta existente para `ADMIN`.
-
-## Dados de demonstração (opcional)
-
-```bash
-bun scripts/export-local-data.mjs   # exporta db/backup.json a partir da BD local
-bun scripts/import-supabase.mjs     # importa backup.json para o Supabase
-```
-
-## Deploy (Vercel)
-
-1. Importar o repositório em vercel.com/new
-2. Definir `DATABASE_URL` e `AUTH_SECRET`
-3. Build automático — `postinstall` executa `prisma generate`
