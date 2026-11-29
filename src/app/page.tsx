@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
+import { useToast } from '@/hooks/use-toast'
 import { GradientBlur, RivoBackground, AuthDialog } from '@/components/rivo/chrome'
 import { Landing } from '@/components/rivo/landing'
 import { apiGet, type SessionUser, type Subscription } from '@/components/rivo/api'
+
+const LOGGED_IN_KEY = 'rivo_logged_in'
 
 function BootSplash() {
   return (
@@ -34,12 +37,14 @@ type Boot = {
   subscription: Subscription | null
 }
 
-// Single-route SPA router: everything happens on "/" via query params.
-//  /?p=<productId|slug>  -> public checkout
-//  /?o=<orderId>         -> public order status
+// Single-route SPA router: everything happens on "/" via query params (legacy links kept).
+//  /?p=<productId|slug>  -> public checkout (legacy fallback of /p/<slug>)
+//  /?o=<orderId>         -> public order status (legacy fallback of /o/<id>)
 //  /                     -> landing (visitor) or workspace (producer/admin)
 export default function Page() {
+  const { toast } = useToast()
   const [boot, setBoot] = useState<Boot | null>(null)
+  const [checkingSession, setCheckingSession] = useState(false)
   const [authOpen, setAuthOpen] = useState(false)
   const [authTab, setAuthTab] = useState<'login' | 'register'>('register')
   const [loggedOut, setLoggedOut] = useState(false)
@@ -56,20 +61,48 @@ export default function Page() {
     try {
       const data = await apiGet<{ user: SessionUser | null; subscription: Subscription | null }>('/api/auth/me')
       setBoot({ user: data.user, subscription: data.subscription })
+      if (data.user) {
+        try {
+          localStorage.setItem(LOGGED_IN_KEY, '1')
+        } catch {}
+      } else {
+        try {
+          localStorage.removeItem(LOGGED_IN_KEY)
+        } catch {}
+      }
     } catch {
       setBoot({ user: null, subscription: null })
+      try {
+        localStorage.removeItem(LOGGED_IN_KEY)
+      } catch {}
     }
   }, [])
 
   useEffect(() => {
     const t0 = setTimeout(syncFromUrl, 0)
+    // Returning users get a splash instead of a landing flash; visitors render instantly.
+    const likelyLoggedIn = (() => {
+      try {
+        return localStorage.getItem(LOGGED_IN_KEY) === '1'
+      } catch {
+        return false
+      }
+    })()
+    if (likelyLoggedIn) setCheckingSession(true)
     const t1 = setTimeout(() => void loadMe(), 0)
     const onPop = () => syncFromUrl()
+    // Kill back/forward-cache restores: after logout, browsers may resurrect the
+    // workspace from cache even though the session is dead on the server.
+    const onPageshow = (e: PageTransitionEvent) => {
+      if (e.persisted) window.location.reload()
+    }
     window.addEventListener('popstate', onPop)
+    window.addEventListener('pageshow', onPageshow)
     return () => {
       clearTimeout(t0)
       clearTimeout(t1)
       window.removeEventListener('popstate', onPop)
+      window.removeEventListener('pageshow', onPageshow)
     }
   }, [syncFromUrl, loadMe])
 
@@ -84,14 +117,14 @@ export default function Page() {
   }
 
   function handleLogout() {
+    try {
+      localStorage.removeItem(LOGGED_IN_KEY)
+    } catch {}
     setBoot({ user: null, subscription: null })
     setLoggedOut(true)
     window.history.replaceState({}, '', '/')
     syncFromUrl()
-  }
-
-  if (!boot) {
-    return <BootSplash />
+    toast({ title: 'Sessao terminada', description: 'Entra de novo quando quiseres continuar a vender.' })
   }
 
   // Public checkout takes precedence (shareable links with ?p=).
@@ -113,7 +146,13 @@ export default function Page() {
     )
   }
 
-  const user = boot.user
+  const user = boot?.user ?? null
+
+  // Returning users: splash until the session resolves (state set post-mount, no hydration mismatch).
+  if (checkingSession && boot === null) {
+    return <BootSplash />
+  }
+
   if (user?.role === 'ADMIN') {
     return <AdminApp user={user} onLogout={handleLogout} />
   }
@@ -121,6 +160,8 @@ export default function Page() {
     return <ProducerApp user={user} onLogout={handleLogout} />
   }
 
+  // Visitors see the landing immediately — /api/auth/me resolves in the background
+  // and swaps into the workspace if a session exists.
   return (
     <>
       <GradientBlur />

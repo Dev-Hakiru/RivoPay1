@@ -41,6 +41,8 @@ export type Product = {
   guaranteeText?: string | null
   active: boolean
   createdAt: string
+  sellerName?: string | null
+  sellerEmail?: string | null
   _count?: { bumps: number; orders: number }
 }
 
@@ -86,6 +88,9 @@ export type OrderFull = OrderRow & {
   proofName: string | null
   proofUrl: string | null
   rejectReason: string | null
+  productTitle: string
+  sellerName?: string | null
+  sellerEmail?: string | null
   aiVerdict?: string | null
   aiAnalysis?: string | null
   aiAnalyzedAt?: string | null
@@ -137,6 +142,9 @@ export type Integration = {
   pixelId: string | null
   accessToken: string | null
   active: boolean
+  userId?: string
+  userName?: string | null
+  userEmail?: string | null
 }
 
 export type SubscriptionPayment = {
