@@ -8,10 +8,12 @@ import {
   FileSearch,
   FileText,
   Gem,
+  Layers,
   LogOut,
   Loader2,
   Package,
   Plug,
+  Radar,
   RefreshCw,
   ScrollText,
   ShieldCheck,
@@ -41,6 +43,7 @@ import {
   type WebhookDeliveryRow,
 } from '@/components/rivo/api'
 import { AiAnalysisPanel, AiVerdictBadge } from '@/components/rivo/ai-panel'
+import { BumpsSection, CustomersSection, ProofsSection, TrackingSection } from '@/components/rivo/producer'
 import { PLANS, fmtDate, fmtDateTime, kz, planLabel, providerLabel, statusLabel } from '@/lib/rivo'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -51,18 +54,39 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 
-type AdminSection = 'sellers' | 'products' | 'orders' | 'subscriptions' | 'reports' | 'webhooks' | 'audit' | 'notifications' | 'profile'
+type AdminSection = 'sellers' | 'products' | 'orders' | 'proofs' | 'customers' | 'bumps' | 'tracking' | 'subscriptions' | 'reports' | 'webhooks' | 'audit' | 'notifications' | 'profile'
 
-const NAV: Array<{ id: AdminSection; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'reports', label: 'Dashboard', icon: FileSearch },
-  { id: 'orders', label: 'Encomendas', icon: ShoppingCart },
-  { id: 'products', label: 'Produtos', icon: Package },
-  { id: 'sellers', label: 'Vendedores', icon: Users },
-  { id: 'subscriptions', label: 'Assinaturas', icon: Gem },
-  { id: 'webhooks', label: 'Webhooks', icon: Plug },
-  { id: 'audit', label: 'Auditoria', icon: ScrollText },
-  { id: 'notifications', label: 'Notificacoes', icon: Bell },
-  { id: 'profile', label: 'Perfil', icon: ShieldCheck },
+type NavGroup = { title: string; items: Array<{ id: AdminSection; label: string; icon: React.ComponentType<{ className?: string }> }> }
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    title: 'Operacao',
+    items: [
+      { id: 'reports', label: 'Dashboard', icon: FileSearch },
+      { id: 'orders', label: 'Encomendas', icon: ShoppingCart },
+      { id: 'proofs', label: 'Comprovativos', icon: FileText },
+      { id: 'products', label: 'Produtos', icon: Package },
+      { id: 'customers', label: 'Clientes', icon: Users },
+      { id: 'bumps', label: 'Order Bumps', icon: Layers },
+      { id: 'tracking', label: 'Tracking', icon: Radar },
+    ],
+  },
+  {
+    title: 'Vendedores',
+    items: [
+      { id: 'sellers', label: 'Vendedores', icon: Users },
+      { id: 'subscriptions', label: 'Assinaturas', icon: Gem },
+    ],
+  },
+  {
+    title: 'Sistema',
+    items: [
+      { id: 'webhooks', label: 'Webhooks', icon: Plug },
+      { id: 'audit', label: 'Auditoria', icon: ScrollText },
+      { id: 'notifications', label: 'Notificacoes', icon: Bell },
+      { id: 'profile', label: 'Perfil', icon: ShieldCheck },
+    ],
+  },
 ]
 
 function StatusBadge({ status }: { status: string }) {
@@ -109,22 +133,27 @@ export function AdminApp({ user, onLogout, initialSection }: { user: SessionUser
           } lg:block fixed lg:sticky top-[57px] lg:top-0 left-0 w-64 h-[calc(100vh-57px)] z-30 bg-[#050505] border-r border-white/5 p-4 self-start`}
         >
           <nav className="space-y-1">
-            {NAV.map((item) => (
-              <button
-                key={item.id}
-                onClick={() => {
-                  setSection(item.id)
-                  setSidebarOpen(false)
-                }}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                  section === item.id
-                    ? 'bg-[#ef233c]/15 text-white border border-[#ef233c]/30'
-                    : 'text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent'
-                }`}
-              >
-                <item.icon className={`w-4 h-4 ${section === item.id ? 'text-[#ef233c]' : ''}`} />
-                {item.label}
-              </button>
+            {NAV_GROUPS.map((group, gi) => (
+              <div key={group.title} className={gi > 0 ? 'pt-4 mt-1 border-t border-white/5' : ''}>
+                <p className="px-3 pb-1.5 text-[10px] uppercase tracking-widest text-zinc-600 font-manrope">{group.title}</p>
+                {group.items.map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setSection(item.id)
+                      setSidebarOpen(false)
+                    }}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                      section === item.id
+                        ? 'bg-[#ef233c]/15 text-white border border-[#ef233c]/30'
+                        : 'text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent'
+                    }`}
+                  >
+                    <item.icon className={`w-4 h-4 ${section === item.id ? 'text-[#ef233c]' : ''}`} />
+                    {item.label}
+                  </button>
+                ))}
+              </div>
             ))}
           </nav>
         </aside>
@@ -134,6 +163,10 @@ export function AdminApp({ user, onLogout, initialSection }: { user: SessionUser
           {section === 'products' && <AdminProductsSection />}
           {section === 'subscriptions' && <SubscriptionsSection />}
           {section === 'orders' && <AdminOrdersSection />}
+          {section === 'proofs' && <ProofsSection adminView />}
+          {section === 'customers' && <CustomersSection adminView />}
+          {section === 'bumps' && <BumpsSection adminView />}
+          {section === 'tracking' && <TrackingSection adminView />}
           {section === 'reports' && <ReportsSection />}
           {section === 'webhooks' && <WebhooksSection />}
           {section === 'audit' && <AuditSection />}
@@ -665,7 +698,7 @@ function ReportsSection() {
             {[
               { label: 'Receita dos planos', value: kz(data?.stats.planRevenueKz ?? 0), hint: 'Soma de todos os pagamentos de planos aprovados' },
               { label: 'Conversao para plano pago', value: String(data?.stats.convertedUsers ?? 0), hint: 'Vendedores com pagamento aprovado' },
-              { label: 'Activacões de assinaturas', value: String(data?.stats.activeSubs ?? 0), hint: 'Assinaturas pagas dentro da validade' },
+              { label: 'Activacoes de assinaturas', value: String(data?.stats.activeSubs ?? 0), hint: 'Assinaturas pagas dentro da validade' },
               { label: 'GMV aprovado', value: kz(data?.stats.gmvKz ?? 0), hint: `${data?.stats.ordersApproved ?? 0} de ${data?.stats.ordersCount ?? 0} encomendas` },
             ].map((c) => (
               <div key={c.label} className="rounded-xl border border-white/10 bg-white/[0.02] p-5">
