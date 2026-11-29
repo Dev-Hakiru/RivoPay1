@@ -37,26 +37,34 @@ model Session {
 }
 
 model Product {
-  id           String      @id @default(cuid())
-  sellerId     String
-  seller       User        @relation(fields: [sellerId], references: [id], onDelete: Cascade)
-  title        String
-  headline     String?
-  description  String?
-  category     String      @default("Infoproduto")
-  productType  String      @default("EBOOK") // EBOOK | COURSE | MENTORSHIP | SOFTWARE | OTHER
-  priceKz      Int         @default(0)
-  promoPriceKz Int?
-  coverUrl     String?
-  bannerUrl    String?
-  fileUrl      String? // private delivery file (data URL)
-  fileName     String?
-  deliveryLink String? // external HTTPS delivery link
-  active       Boolean     @default(true)
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
-  bumps        OrderBump[]
-  orders       Order[]
+  id               String      @id @default(cuid())
+  sellerId         String
+  seller           User        @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  slug             String?     @unique // pretty checkout link (?p=<slug>), backfilled for legacy products
+  title            String
+  headline         String?
+  description      String?
+  category         String      @default("Infoproduto")
+  productType      String      @default("EBOOK") // EBOOK | COURSE | MENTORSHIP | SOFTWARE | OTHER
+  priceKz          Int         @default(0)
+  promoPriceKz     Int?
+  coverUrl         String?
+  bannerUrl        String?
+  fileUrl          String? // private delivery file (data URL)
+  fileName         String?
+  deliveryLink     String? // external HTTPS delivery link
+  checkoutHeadline String? // custom headline shown on the checkout page
+  checkoutSubtext  String? // custom subtext shown under the headline
+  countdownEnabled Boolean     @default(true)
+  countdownMinutes Int         @default(15)
+  showBumps        Boolean     @default(true)
+  badgeText        String? // trust badge text on checkout
+  guaranteeText    String? // guarantee line on checkout
+  active           Boolean     @default(true)
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+  bumps            OrderBump[]
+  orders           Order[]
 }
 
 model OrderBump {
@@ -98,6 +106,9 @@ model Order {
   srcParam      String?
   sckParam      String?
   rejectReason  String?
+  aiVerdict     String?   // AI proof analysis: APPROVED | REJECTED | UNCERTAIN
+  aiAnalysis    String?   // JSON: summary, detected fields, confidence
+  aiAnalyzedAt  DateTime?
   createdAt     DateTime  @default(now())
   reviewedAt    DateTime?
 }
@@ -146,14 +157,28 @@ model Integration {
 }
 
 model Webhook {
-  id        String   @id @default(cuid())
-  plan      String // STARTER | PRO | BUSINESS
-  url       String
-  secret    String?
-  events    String   @default("order.approved,subscription.approved")
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String            @id @default(cuid())
+  plan       String // STARTER | PRO | BUSINESS
+  url        String
+  secret     String?
+  events     String            @default("order.approved,subscription.approved")
+  active     Boolean           @default(true)
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  deliveries WebhookDelivery[]
+}
+
+model WebhookDelivery {
+  id         String   @id @default(cuid())
+  webhookId  String
+  webhook    Webhook  @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  event      String
+  status     String   @default("PENDING") // SUCCESS | FAILED
+  statusCode Int?
+  payload    String?
+  response   String?
+  error      String?
+  createdAt  DateTime @default(now())
 }
 
 model Notification {
