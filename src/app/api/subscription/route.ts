@@ -1,80 +1,74 @@
-import { NextRequest } from "next/server";
-import { db, requireAuth, setSessionCookie } from "@/lib/auth";
-import { err, notify, ok, PLAN_LIMITS, resolvePlanState } from "@/lib/api";
-import { readJson, str } from "@/lib/body";
+import { db } from '@/lib/db'
+import {
+  requireUser,
+  handleRouteError,
+  jsonError,
+  getFreshSubscription,
+  genReference,
+  RIVO_ENTITY,
+  PLAN_PRICES,
+  notifyAdmins,
+  audit,
+} from '@/lib/session'
 
-const VALID_PLANS = ["TRIAL", "STARTER", "PRO", "BUSINESS"];
-
-export async function POST(req: NextRequest) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
-  const { user } = auth;
-
-  const body = await readJson(req);
-  if (!body) return err("Dados inválidos");
-
-  const plan = str(body.plan).toUpperCase();
-  if (!VALID_PLANS.includes(plan)) return err("Plano inválido", 400);
-
-  const dbUser = await db.user.findUnique({ where: { id: user.id } });
-  if (!dbUser) return err("Utilizador não encontrado", 404);
-
-  const state = resolvePlanState(dbUser.plan, dbUser.planExpiresAt);
-
-  if (plan === "TRIAL" && dbUser.trialUsed) {
-    return err("O teste gratuito já foi utilizado nesta conta", 400);
+export async function GET() {
+  try {
+    const user = await requireUser()
+    const subscription = await getFreshSubscription(user.id)
+    const payments = await db.subscriptionPayment.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'desc' },
+    })
+    return Response.json({ subscription, payments })
+  } catch (err) {
+    return handleRouteError(err)
   }
-  // "Já estás neste plano" apenas quando o plano está válido (não expirado)
-  if (plan === dbUser.plan && !state.expired) {
-    return err("Já estás neste plano", 400);
+}
+
+// Producer pays the monthly plan: creates a reference payment for RIVO.
+export async function POST(req: Request) {
+  try {
+    const user = await requireUser()
+    const body = (await req.json()) as { plan?: string; provider?: string }
+    const plan = (body.plan ?? '').toUpperCase()
+    const provider = ['PAYPAY', 'EKWANZA', 'MULTICAIXA'].includes(body.provider ?? '')
+      ? (body.provider as string)
+      : 'PAYPAY'
+    const amountKz = PLAN_PRICES[plan]
+    if (!amountKz) return jsonError('Plano invalido. Escolhe Starter, Pro ou Business.')
+
+    const payment = await db.subscriptionPayment.create({
+      data: {
+        userId: user.id,
+        plan,
+        amountKz,
+        provider,
+        entity: RIVO_ENTITY[provider] ?? '00100',
+        reference: genReference(),
+        status: 'PENDING',
+      },
+    })
+
+    await notifyAdmins(
+      'Novo pagamento de assinatura gerado',
+      `${user.name} (${user.email}) gerou uma referencia para o plano ${plan}.`,
+    )
+    await audit(user.id, 'subscription.payment_created', { plan, amountKz })
+
+    return Response.json({
+      ok: true,
+      payment: {
+        id: payment.id,
+        plan: payment.plan,
+        amountKz: payment.amountKz,
+        provider: payment.provider,
+        entity: payment.entity,
+        reference: payment.reference,
+        status: payment.status,
+        createdAt: payment.createdAt,
+      },
+    })
+  } catch (err) {
+    return handleRouteError(err)
   }
-
-  const days = plan === "TRIAL" ? 3 : 30;
-  const planExpiresAt = new Date(Date.now() + days * 24 * 3600 * 1000);
-
-  const updated = await db.user.update({
-    where: { id: user.id },
-    data: {
-      plan,
-      planExpiresAt,
-      ...(plan === "TRIAL" ? { trialUsed: true } : {}),
-    },
-  });
-
-  const label = PLAN_LIMITS[plan]?.label ?? plan;
-  await notify(
-    user.id,
-    "Plano atualizado 🚀",
-    `O teu plano foi alterado para ${label}. Aproveita todas as funcionalidades disponíveis.`,
-    "SYSTEM"
-  );
-
-  await db.auditLog.create({
-    data: {
-      actorId: user.id,
-      action: "subscription.change",
-      target: user.id,
-      meta: JSON.stringify({ from: dbUser.plan, to: plan }),
-    },
-  });
-
-  // Renova o cookie de sessão com o plano novo
-  const session = {
-    id: updated.id,
-    name: updated.name,
-    email: updated.email,
-    role: updated.role,
-    plan: updated.plan,
-  };
-
-  const response = ok({
-    user: {
-      ...session,
-      planExpired: false,
-      planExpiresAt: updated.planExpiresAt,
-      trialUsed: updated.trialUsed,
-    },
-  });
-  await setSessionCookie(response, session);
-  return response;
 }

@@ -1,128 +1,49 @@
-import { NextRequest } from "next/server";
-import { db, requireAuth } from "@/lib/auth";
-import { err, ok, featureGuard } from "@/lib/api";
-import { num, readJson, str } from "@/lib/body";
+import { db } from '@/lib/db'
+import { requireUser, handleRouteError, jsonError } from '@/lib/session'
 
-async function assertOwnedProduct(productId: string, userId: string) {
-  return db.product.findFirst({
-    where: { id: productId, ownerId: userId },
-    select: { id: true },
-  });
+export async function GET(req: Request) {
+  try {
+    const user = await requireUser()
+    const productId = new URL(req.url).searchParams.get('productId') ?? ''
+    if (!productId) return jsonError('productId obrigatorio.')
+    const product = await db.product.findUnique({ where: { id: productId } })
+    if (!product || (product.sellerId !== user.id && user.role !== 'ADMIN')) {
+      return jsonError('Produto nao encontrado.', 404)
+    }
+    const bumps = await db.orderBump.findMany({
+      where: { productId },
+      orderBy: { createdAt: 'asc' },
+    })
+    return Response.json({ bumps })
+  } catch (err) {
+    return handleRouteError(err)
+  }
 }
 
-export async function GET(req: NextRequest) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
+export async function POST(req: Request) {
+  try {
+    const user = await requireUser()
+    const body = (await req.json()) as Record<string, unknown>
+    const productId = typeof body.productId === 'string' ? body.productId : ''
+    const product = await db.product.findUnique({ where: { id: productId } })
+    if (!product || product.sellerId !== user.id) return jsonError('Produto nao encontrado.', 404)
 
-  const productId = req.nextUrl.searchParams.get("productId") || "";
-  if (!productId) return err("productId é obrigatório");
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 160) : ''
+    const priceKz = Math.round(Number(body.priceKz) || 0)
+    if (title.length < 2) return jsonError('Titulo do order bump obrigatorio.')
+    if (priceKz <= 0) return jsonError('Preco do order bump invalido.')
 
-  const product = await assertOwnedProduct(productId, auth.user.id);
-  if (!product) return err("Produto não encontrado ou sem permissão", 404);
-
-  const bumps = await db.orderBump.findMany({
-    where: { productId },
-    orderBy: { createdAt: "asc" },
-  });
-
-  return ok({ bumps });
-}
-
-export async function POST(req: NextRequest) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
-  const { user } = auth;
-
-  // Order bumps são exclusivos do plano Starter+
-  const guard = featureGuard(user.plan, "bumps");
-  if (guard) return guard;
-
-  const body = await readJson(req);
-  if (!body) return err("Dados inválidos");
-
-  const productId = str(body.productId);
-  const kind = str(body.kind) || "BUMP";
-  const title = str(body.title);
-  const description = str(body.description);
-  const price = num(body.price, NaN);
-
-  if (!productId) return err("productId é obrigatório");
-  if (!title) return err("Título é obrigatório");
-  if (!Number.isFinite(price) || price < 0) return err("Preço inválido");
-  if (!["BUMP", "UPSELL", "DOWNSELL"].includes(kind)) {
-    return err("Tipo de oferta inválido");
+    const bump = await db.orderBump.create({
+      data: {
+        productId,
+        title,
+        description: typeof body.description === 'string' ? body.description.trim().slice(0, 600) : null,
+        priceKz,
+        active: body.active === undefined ? true : Boolean(body.active),
+      },
+    })
+    return Response.json({ ok: true, bump })
+  } catch (err) {
+    return handleRouteError(err)
   }
-
-  const product = await assertOwnedProduct(productId, user.id);
-  if (!product) return err("Produto não encontrado ou sem permissão", 404);
-
-  const bump = await db.orderBump.create({
-    data: { productId, kind, title, description, price, active: true },
-  });
-
-  return ok({ bump }, { status: 201 });
-}
-
-export async function PUT(req: NextRequest) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
-  const { user } = auth;
-
-  const id = req.nextUrl.searchParams.get("id") || "";
-  if (!id) return err("id é obrigatório");
-
-  const bump = await db.orderBump.findUnique({
-    where: { id },
-    include: { product: { select: { ownerId: true } } },
-  });
-  if (!bump || bump.product.ownerId !== user.id) {
-    return err("Order bump não encontrado ou sem permissão", 404);
-  }
-
-  const body = await readJson(req);
-  if (!body) return err("Dados inválidos");
-
-  let price: number | undefined;
-  if ("price" in body) {
-    price = num(body.price, NaN);
-    if (!Number.isFinite(price) || price < 0) return err("Preço inválido");
-  }
-
-  const updated = await db.orderBump.update({
-    where: { id },
-    data: {
-      ...("title" in body && str(body.title) ? { title: str(body.title) } : {}),
-      ...("description" in body ? { description: str(body.description) } : {}),
-      ...("kind" in body && ["BUMP", "UPSELL", "DOWNSELL"].includes(str(body.kind))
-        ? { kind: str(body.kind) }
-        : {}),
-      ...(price !== undefined ? { price } : {}),
-      ...("active" in body && typeof body.active === "boolean"
-        ? { active: body.active }
-        : {}),
-    },
-  });
-
-  return ok({ bump: updated });
-}
-
-export async function DELETE(req: NextRequest) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
-  const { user } = auth;
-
-  const id = req.nextUrl.searchParams.get("id") || "";
-  if (!id) return err("id é obrigatório");
-
-  const bump = await db.orderBump.findUnique({
-    where: { id },
-    include: { product: { select: { ownerId: true } } },
-  });
-  if (!bump || bump.product.ownerId !== user.id) {
-    return err("Order bump não encontrado ou sem permissão", 404);
-  }
-
-  await db.orderBump.delete({ where: { id } });
-
-  return ok({ ok: true });
 }
