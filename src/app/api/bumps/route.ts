@@ -26,7 +26,7 @@ export async function POST(req: Request) {
     const body = (await req.json()) as Record<string, unknown>
     const productId = typeof body.productId === 'string' ? body.productId : ''
     const product = await db.product.findUnique({ where: { id: productId } })
-    if (!product || product.sellerId !== user.id) return jsonError('Produto nao encontrado.', 404)
+    if (!product || (product.sellerId !== user.id && user.role !== 'ADMIN')) return jsonError('Produto nao encontrado.', 404)
 
     const title = typeof body.title === 'string' ? body.title.trim().slice(0, 160) : ''
     const priceKz = Math.round(Number(body.priceKz) || 0)

@@ -8,7 +8,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
     const user = await requireUser()
     const { id } = await params
     const bump = await db.orderBump.findUnique({ where: { id }, include: { product: true } })
-    if (!bump || bump.product.sellerId !== user.id) return jsonError('Order bump nao encontrado.', 404)
+    if (!bump || (bump.product.sellerId !== user.id && user.role !== 'ADMIN')) return jsonError('Order bump nao encontrado.', 404)
 
     const body = (await req.json()) as Record<string, unknown>
     const data: Record<string, unknown> = {}
@@ -33,7 +33,7 @@ export async function DELETE(_req: Request, { params }: Ctx) {
     const user = await requireUser()
     const { id } = await params
     const bump = await db.orderBump.findUnique({ where: { id }, include: { product: true } })
-    if (!bump || bump.product.sellerId !== user.id) return jsonError('Order bump nao encontrado.', 404)
+    if (!bump || (bump.product.sellerId !== user.id && user.role !== 'ADMIN')) return jsonError('Order bump nao encontrado.', 404)
     await db.orderBump.delete({ where: { id } })
     return Response.json({ ok: true })
   } catch (err) {

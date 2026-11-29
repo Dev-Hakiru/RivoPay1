@@ -1,11 +1,12 @@
 import { db } from '@/lib/db'
 import { requireUser, handleRouteError } from '@/lib/session'
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const user = await requireUser()
+    const scopeAll = new URL(req.url).searchParams.get('scope') === 'all' && user.role === 'ADMIN'
     const orders = await db.order.findMany({
-      where: { sellerId: user.id },
+      where: scopeAll ? {} : { sellerId: user.id },
       orderBy: { createdAt: 'desc' },
     })
 

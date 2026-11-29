@@ -13,17 +13,24 @@ function dataUrl(v: unknown, maxChars: number): string | null {
   return v.slice(0, maxChars)
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const user = await requireUser()
+    const scopeAll = new URL(req.url).searchParams.get('scope') === 'all' && user.role === 'ADMIN'
     const products = await db.product.findMany({
-      where: { sellerId: user.id },
+      where: scopeAll ? {} : { sellerId: user.id },
       orderBy: { createdAt: 'desc' },
       include: {
         _count: { select: { bumps: true, orders: true } },
+        ...(scopeAll ? { seller: { select: { name: true, email: true } } } : {}),
       },
     })
-    return Response.json({ products })
+    return Response.json({
+      products: products.map((p) => {
+        const { seller, ...rest } = p as typeof p & { seller?: { name: string; email: string } }
+        return scopeAll ? { ...rest, sellerName: seller?.name, sellerEmail: seller?.email } : rest
+      }),
+    })
   } catch (err) {
     return handleRouteError(err)
   }

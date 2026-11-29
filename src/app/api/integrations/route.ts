@@ -3,14 +3,35 @@ import { requireUser, handleRouteError, jsonError } from '@/lib/session'
 
 const VALID_PROVIDERS = ['PAYPAY', 'EKWANZA', 'MULTICAIXA', 'META_PIXEL', 'UTMIFY']
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const user = await requireUser()
+    const scopeAll = new URL(req.url).searchParams.get('scope') === 'all' && user.role === 'ADMIN'
     const integrations = await db.integration.findMany({
-      where: { userId: user.id },
+      where: scopeAll ? {} : { userId: user.id },
       orderBy: { provider: 'asc' },
+      ...(scopeAll
+        ? { include: { user: { select: { name: true, email: true } } } }
+        : {}),
     })
-    return Response.json({ integrations })
+    return Response.json({
+      integrations: integrations.map((i) => {
+        const base = {
+          id: i.id,
+          provider: i.provider,
+          accountName: i.accountName,
+          entity: i.entity,
+          reference: i.reference,
+          pixelId: i.pixelId,
+          // Access tokens stay private: never leave the server for other users.
+          accessToken: scopeAll && i.userId !== user.id ? null : i.accessToken,
+          active: i.active,
+        }
+        if (!scopeAll || i.userId === user.id) return base
+        const { user: owner } = i as typeof i & { user?: { name: string; email: string } }
+        return { ...base, userId: i.userId, userName: owner?.name, userEmail: owner?.email }
+      }),
+    })
   } catch (err) {
     return handleRouteError(err)
   }

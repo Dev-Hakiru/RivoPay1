@@ -18,7 +18,15 @@ export async function GET(_req: Request, { params }: Ctx) {
     })
     if (!order) return jsonError('Encomenda nao encontrada.', 404)
     if (order.sellerId !== user.id && user.role !== 'ADMIN') return jsonError('Sem permissao.', 403)
-    return Response.json({ order })
+    const { seller, ...rest } = order
+    return Response.json({
+      order: {
+        ...rest,
+        productTitle: order.product.title,
+        sellerName: seller?.name ?? null,
+        sellerEmail: seller?.email ?? null,
+      },
+    })
   } catch (err) {
     return handleRouteError(err)
   }
