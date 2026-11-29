@@ -426,7 +426,7 @@ const WIZARD_STEPS = ['Identidade', 'Precos', 'Imagens', 'Entrega', 'Checkout', 
 
 function checkoutUrl(p: { id: string; slug?: string | null }) {
   if (typeof window === 'undefined') return ''
-  return `${window.location.origin}/?p=${p.slug ?? p.id}`
+  return `${window.location.origin}/p/${p.slug ?? p.id}`
 }
 
 /* Upload de imagem com drag & drop, preview e remocao. */
@@ -962,7 +962,7 @@ function ProductsSection() {
                   ) : null
                 })()}
                 {!form.id && (
-                  <p className="text-xs text-zinc-500">Ao publicar, a RIVO gera automaticamente um link curto e bonito (ex.: /?p=2QnFf8T5) para partilhares em campanhas.</p>
+                  <p className="text-xs text-zinc-500">Ao publicar, a RIVO gera automaticamente um link curto e bonito (ex.: /p/2QnFf8T5) para partilhares em campanhas.</p>
                 )}
               </div>
             )}
@@ -1250,7 +1250,7 @@ function SalesSection() {
 
 /* ================= Comprovativos (analise IA) ================= */
 
-function ProofsSection() {
+export function ProofsSection({ adminView = false }: { adminView?: boolean }) {
   const { toast } = useToast()
   const [orders, setOrders] = useState<OrderRow[]>([])
   const [loading, setLoading] = useState(true)
@@ -1263,6 +1263,7 @@ function ProofsSection() {
     setLoading(true)
     try {
       const params = new URLSearchParams({ days: '0' })
+      if (adminView) params.set('scope', 'all')
       if (statusFilter !== 'all') params.set('status', statusFilter)
       const data = await apiGet<{ orders: OrderRow[] }>(`/api/orders?${params.toString()}`)
       setOrders(data.orders.filter((o) => statusFilter === 'all' ? true : true))
@@ -1275,7 +1276,7 @@ function ProofsSection() {
 
   useEffect(() => {
     void load()
-  }, [statusFilter])
+  }, [statusFilter, adminView])
 
   async function openDetail(id: string) {
     try {
@@ -1315,7 +1316,9 @@ function ProofsSection() {
       <div>
         <h2 className="text-2xl font-bold font-manrope text-white">Comprovativos</h2>
         <p className="text-sm text-zinc-500">
-          Analisa os comprovativos enviados pelos compradores com ajuda da IA e aprova as vendas com um toque.
+          {adminView
+            ? 'Fila global de comprovativos de todas as lojas, com analise por IA antes de aprovar cada venda.'
+            : 'Analisa os comprovativos enviados pelos compradores com ajuda da IA e aprova as vendas com um toque.'}
         </p>
       </div>
 
@@ -1352,7 +1355,10 @@ function ProofsSection() {
             >
               <span className="text-xs text-zinc-600 font-mono w-14 shrink-0">#{o.number}</span>
               <div className="flex-1 min-w-0">
-                <p className="text-sm text-white font-medium truncate">{o.productTitle}</p>
+                <p className="text-sm text-white font-medium truncate">
+                  {o.productTitle}
+                  {adminView && o.sellerName ? <span className="text-zinc-600"> &middot; {o.sellerName}</span> : null}
+                </p>
                 <p className="text-xs text-zinc-500 truncate">{o.buyerName} &middot; {o.buyerEmail}</p>
               </div>
               <span className="text-sm text-white font-semibold font-manrope whitespace-nowrap">{kz(o.totalKz)}</span>
@@ -1381,6 +1387,9 @@ function ProofsSection() {
                   <div><p className="text-zinc-600 text-xs">Email / Telefone</p>{detail.buyerEmail} {detail.buyerPhone ? ` / ${detail.buyerPhone}` : ''}</div>
                   <div><p className="text-zinc-600 text-xs">Metodo</p>{providerLabel(detail.provider)}</div>
                   <div><p className="text-zinc-600 text-xs">Pagamento</p>Ent. {detail.entity} / Ref. {detail.reference}</div>
+                  {detail.sellerName && (
+                    <div className="col-span-2"><p className="text-zinc-600 text-xs">Vendedor</p>{detail.sellerName}{detail.sellerEmail ? ` (${detail.sellerEmail})` : ''}</div>
+                  )}
                 </div>
 
                 {detail.proofUrl && detail.proofUrl.startsWith('data:image') && (
@@ -1437,22 +1446,26 @@ function ProofsSection() {
 
 /* ================= Clientes ================= */
 
-function CustomersSection() {
+export function CustomersSection({ adminView = false }: { adminView?: boolean }) {
   const [customers, setCustomers] = useState<Customer[]>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    apiGet<{ customers: Customer[] }>('/api/customers')
+    apiGet<{ customers: Customer[] }>(adminView ? '/api/customers?scope=all' : '/api/customers')
       .then((d) => setCustomers(d.customers))
       .catch(() => {})
       .finally(() => setLoading(false))
-  }, [])
+  }, [adminView])
 
   return (
     <div className="space-y-5">
       <div>
         <h2 className="text-2xl font-bold font-manrope text-white">Clientes</h2>
-        <p className="text-sm text-zinc-500">Compradores agregados por email, ordenados por valor gasto.</p>
+        <p className="text-sm text-zinc-500">
+          {adminView
+            ? 'Compradores de todas as lojas da plataforma, agregados por email e ordenados por valor gasto.'
+            : 'Compradores agregados por email, ordenados por valor gasto.'}
+        </p>
       </div>
       {loading ? (
         <p className="text-sm text-zinc-500">A carregar clientes...</p>
@@ -1484,7 +1497,7 @@ function CustomersSection() {
 
 /* ================= Order Bumps ================= */
 
-function BumpsSection() {
+export function BumpsSection({ adminView = false }: { adminView?: boolean }) {
   const { toast } = useToast()
   const [products, setProducts] = useState<Product[]>([])
   const [productId, setProductId] = useState('')
@@ -1493,14 +1506,14 @@ function BumpsSection() {
   const [form, setForm] = useState({ id: '', title: '', description: '', priceKz: '' })
 
   useEffect(() => {
-    apiGet<{ products: Product[] }>('/api/products')
+    apiGet<{ products: Product[] }>(adminView ? '/api/products?scope=all' : '/api/products')
       .then((d) => {
         setProducts(d.products)
         if (d.products.length > 0 && !productId) setProductId(d.products[0].id)
       })
       .catch(() => {})
 
-  }, [])
+  }, [adminView])
 
   const loadBumps = useCallback(async () => {
     if (!productId) return
@@ -1569,7 +1582,10 @@ function BumpsSection() {
             <SelectTrigger className="w-full sm:w-96 bg-white/5 border-white/10 text-white"><SelectValue placeholder="Escolhe o produto" /></SelectTrigger>
             <SelectContent className="bg-black border-white/10 text-white">
               {products.map((p) => (
-                <SelectItem key={p.id} value={p.id}>{p.title}</SelectItem>
+                <SelectItem key={p.id} value={p.id}>
+                  {p.title}
+                  {adminView && p.sellerName ? ` — ${p.sellerName}` : ''}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -1631,7 +1647,7 @@ function BumpsSection() {
 
 /* ================= Tracking ================= */
 
-function TrackingSection() {
+export function TrackingSection({ adminView = false }: { adminView?: boolean }) {
   const { toast } = useToast()
   const [integrations, setIntegrations] = useState<Integration[]>([])
   const [pixelId, setPixelId] = useState('')
@@ -1640,6 +1656,15 @@ function TrackingSection() {
   const [orders, setOrders] = useState<OrderRow[]>([])
 
   useEffect(() => {
+    if (adminView) {
+      apiGet<{ integrations: Integration[] }>('/api/integrations?scope=all')
+        .then((d) => setIntegrations(d.integrations))
+        .catch(() => {})
+      apiGet<{ orders: OrderRow[] }>('/api/orders?days=30&scope=all')
+        .then((d) => setOrders(d.orders))
+        .catch(() => {})
+      return
+    }
     apiGet<{ integrations: Integration[] }>('/api/integrations').then((d) => {
       setIntegrations(d.integrations)
       const px = d.integrations.find((i) => i.provider === 'META_PIXEL')
@@ -1651,7 +1676,7 @@ function TrackingSection() {
     apiGet<{ orders: OrderRow[] }>('/api/orders?days=30')
       .then((d) => setOrders(d.orders))
       .catch(() => {})
-  }, [])
+  }, [adminView])
 
   async function saveTracking() {
     try {
@@ -1674,6 +1699,13 @@ function TrackingSection() {
 
   const withUtm = orders.filter((o) => o.utmSource || o.utmMedium || o.utmCampaign)
 
+  const sellerTracking = adminView
+    ? ['META_PIXEL', 'UTMIFY'].map((provider) => ({
+        provider,
+        rows: integrations.filter((i) => i.provider === provider),
+      }))
+    : []
+
   return (
     <div className="space-y-5">
       <div>
@@ -1681,39 +1713,76 @@ function TrackingSection() {
         <p className="text-sm text-zinc-500">Acompanha eventos e conversoes das tuas campanhas. Atribui vendas as campanhas, anuncios e origens de trafego atraves dos parametros UTM.</p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {adminView ? (
         <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6 space-y-4">
           <h3 className="font-semibold font-manrope text-white flex items-center gap-2">
-            <Radar className="w-4 h-4 text-[#ef233c]" /> Meta Pixel
+            <Radar className="w-4 h-4 text-[#ef233c]" /> Estado de pixels e trackers por vendedor
           </h3>
-          <div className="space-y-1.5">
-            <Label>Pixel ID</Label>
-            <Input className="bg-white/5 border-white/10" value={pixelId} onChange={(e) => setPixelId(e.target.value)} placeholder="Ex.: 1234567890" />
+          {sellerTracking.every((g) => g.rows.length === 0) ? (
+            <p className="text-sm text-zinc-500">Nenhum vendedor configurou pixels ou trackers ainda.</p>
+          ) : (
+            sellerTracking.map((group) =>
+              group.rows.length === 0 ? null : (
+                <div key={group.provider} className="space-y-2">
+                  <p className="text-xs uppercase tracking-widest text-zinc-500 font-manrope">
+                    {group.provider === 'META_PIXEL' ? 'Meta Pixel' : 'UTMify'}
+                  </p>
+                  {group.rows.map((i) => (
+                    <div key={i.id} className="flex flex-wrap items-center gap-2 text-xs border border-white/5 rounded-lg p-3">
+                      <span className="text-zinc-200 font-medium">{i.userName ?? i.userEmail ?? 'vendedor'}</span>
+                      {group.provider === 'META_PIXEL' && i.pixelId ? (
+                        <Badge variant="outline" className="border-white/15 text-zinc-400 text-[10px]">Pixel {i.pixelId}</Badge>
+                      ) : null}
+                      {group.provider === 'UTMIFY' ? (
+                        <Badge variant="outline" className={i.active ? 'border-[#ef233c]/40 text-red-200 text-[10px]' : 'border-white/15 text-zinc-500 text-[10px]'}>
+                          {i.active ? 'activo' : 'inactivo'}
+                        </Badge>
+                      ) : null}
+                      <span className="text-zinc-600 ml-auto">tokens nunca expostos ao admin</span>
+                    </div>
+                  ))}
+                </div>
+              ),
+            )
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6 space-y-4">
+              <h3 className="font-semibold font-manrope text-white flex items-center gap-2">
+                <Radar className="w-4 h-4 text-[#ef233c]" /> Meta Pixel
+              </h3>
+              <div className="space-y-1.5">
+                <Label>Pixel ID</Label>
+                <Input className="bg-white/5 border-white/10" value={pixelId} onChange={(e) => setPixelId(e.target.value)} placeholder="Ex.: 1234567890" />
+              </div>
+              <p className="text-xs text-zinc-600">Configura o teu Pixel e acompanha as conversoes das tuas campanhas publicitarias. O pixel e injectado automaticamente nos teus checkouts.</p>
+              <Button variant="outline" size="sm" className="border-white/10 bg-white/5 text-zinc-300" onClick={testPixel}>
+                Enviar evento de teste
+              </Button>
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6 space-y-4">
+              <h3 className="font-semibold font-manrope text-white flex items-center gap-2">
+                <Activity className="w-4 h-4 text-[#ef233c]" /> UTMify
+              </h3>
+              <div className="space-y-1.5">
+                <Label>Token de API</Label>
+                <Input type="password" className="bg-white/5 border-white/10" value={utmifyToken} onChange={(e) => setUtmifyToken(e.target.value)} placeholder="Token da conta UTMify" />
+              </div>
+              <div className="flex items-center justify-between">
+                <Label>Integracao activa</Label>
+                <Switch checked={utmifyActive} onCheckedChange={setUtmifyActive} />
+              </div>
+            </div>
           </div>
-          <p className="text-xs text-zinc-600">Configura o teu Pixel e acompanha as conversoes das tuas campanhas publicitarias. O pixel e injectado automaticamente nos teus checkouts.</p>
-          <Button variant="outline" size="sm" className="border-white/10 bg-white/5 text-zinc-300" onClick={testPixel}>
-            Enviar evento de teste
+
+          <Button className="bg-[#ef233c] hover:bg-red-700 text-white" onClick={saveTracking}>
+            Guardar dados de tracking
           </Button>
-        </div>
-
-        <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6 space-y-4">
-          <h3 className="font-semibold font-manrope text-white flex items-center gap-2">
-            <Activity className="w-4 h-4 text-[#ef233c]" /> UTMify
-          </h3>
-          <div className="space-y-1.5">
-            <Label>Token de API</Label>
-            <Input type="password" className="bg-white/5 border-white/10" value={utmifyToken} onChange={(e) => setUtmifyToken(e.target.value)} placeholder="Token da conta UTMify" />
-          </div>
-          <div className="flex items-center justify-between">
-            <Label>Integracao activa</Label>
-            <Switch checked={utmifyActive} onCheckedChange={setUtmifyActive} />
-          </div>
-        </div>
-      </div>
-
-      <Button className="bg-[#ef233c] hover:bg-red-700 text-white" onClick={saveTracking}>
-        Guardar dados de tracking
-      </Button>
+        </>
+      )}
 
       <div className="rounded-xl border border-white/10 bg-white/[0.02]">
         <div className="p-4 border-b border-white/5">
@@ -1727,7 +1796,10 @@ function TrackingSection() {
             orders.slice(0, 50).map((o) => (
               <div key={o.id} className="flex items-center gap-3 p-3 border-b border-white/5 last:border-0 text-xs">
                 <span className="text-zinc-600 font-mono w-12">#{o.number}</span>
-                <span className="text-zinc-300 truncate flex-1">{o.productTitle}</span>
+                <span className="text-zinc-300 truncate flex-1">
+                  {o.productTitle}
+                  {adminView && o.sellerName ? <span className="text-zinc-600"> — {o.sellerName}</span> : null}
+                </span>
                 {o.utmSource ? (
                   <div className="flex gap-1.5 flex-wrap justify-end">
                     <Badge variant="outline" className="border-white/15 text-zinc-400 text-[10px]">{o.utmSource}</Badge>
