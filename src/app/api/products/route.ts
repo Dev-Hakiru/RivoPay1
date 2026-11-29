@@ -1,198 +1,92 @@
-import { NextRequest } from "next/server";
-import { db, requireAuth } from "@/lib/auth";
-import { err, ok, PLAN_LIMITS, featureGuard } from "@/lib/api";
-import { bool, num, optStr, readJson, str } from "@/lib/body";
+import { db } from '@/lib/db'
+import { requireUser, handleRouteError, jsonError, getFreshSubscription } from '@/lib/session'
 
-interface LessonInput {
-  title?: unknown;
-  content?: unknown;
-  type?: unknown;
+const MAX_PRODUCTS_TRIAL_STARTER = 10
+
+function str(v: unknown, max = 300): string {
+  return typeof v === 'string' ? v.trim().slice(0, max) : ''
 }
 
-interface ModuleInput {
-  title?: unknown;
-  lessons?: unknown;
+function dataUrl(v: unknown, maxChars: number): string | null {
+  if (typeof v !== 'string' || !v.startsWith('data:')) return null
+  if (v.length > maxChars) throw new Error('too_large')
+  return v.slice(0, maxChars)
 }
 
-function slugify(text: string): string {
-  const base = text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
-  return base || "produto";
-}
-
-// Valida e serializa a configuração de personalização do checkout (JSON)
-function parseCheckoutConfig(value: unknown): string | null | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string") return undefined;
-  const t = value.trim();
-  if (t === "") return null;
+export async function GET() {
   try {
-    JSON.parse(t);
-    return t;
-  } catch {
-    return undefined;
-  }
-}
-
-async function uniqueSlug(name: string): Promise<string> {
-  const base = slugify(name);
-  const exists = await db.product.findUnique({
-    where: { slug: base },
-    select: { id: true },
-  });
-  if (!exists) return base;
-  return `${base}-${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
-}
-
-function parseModules(
-  value: unknown
-): Array<{ title: string; lessons: Array<{ title: string; content: string; type: string }> }> | null {
-  if (!Array.isArray(value)) return null;
-  return value.map((m) => {
-    const mod = (m ?? {}) as ModuleInput;
-    const lessons = Array.isArray(mod.lessons)
-      ? mod.lessons.map((l, li) => {
-          const lesson = (l ?? {}) as LessonInput;
-          return {
-            title: str(lesson.title, `Aula ${li + 1}`) || `Aula ${li + 1}`,
-            content: str(lesson.content),
-            type: str(lesson.type, "VIDEO") || "VIDEO",
-          };
-        })
-      : [];
-    return { title: str(mod.title, "Módulo") || "Módulo", lessons };
-  });
-}
-
-export async function GET(req: NextRequest) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
-
-  const products = await db.product.findMany({
-    where: { ownerId: auth.user.id },
-    include: {
-      bumps: { orderBy: { createdAt: "asc" } },
-      modules: {
-        orderBy: { order: "asc" },
-        include: { lessons: { orderBy: { order: "asc" } } },
+    const user = await requireUser()
+    const products = await db.product.findMany({
+      where: { sellerId: user.id },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: { select: { bumps: true, orders: true } },
       },
-    },
-    orderBy: { createdAt: "desc" },
-  });
-
-  return ok({ products });
+    })
+    return Response.json({ products })
+  } catch (err) {
+    return handleRouteError(err)
+  }
 }
 
-export async function POST(req: NextRequest) {
-  const auth = await requireAuth(req);
-  if ("error" in auth) return auth.error;
-  const { user } = auth;
+export async function POST(req: Request) {
+  try {
+    const user = await requireUser()
+    const sub = await getFreshSubscription(user.id)
+    if (sub && (sub.status === 'EXPIRED' || sub.status === 'SUSPENDED')) {
+      return jsonError('Assinatura expirada ou por activar. Renova para publicar produtos.', 402)
+    }
+    if (sub && (sub.plan === 'TRIAL' || sub.plan === 'STARTER')) {
+      const count = await db.product.count({ where: { sellerId: user.id } })
+      if (count >= MAX_PRODUCTS_TRIAL_STARTER) {
+        return jsonError(`O teu plano permite ate ${MAX_PRODUCTS_TRIAL_STARTER} produtos. Faz upgrade para Pro.`, 402)
+      }
+    }
 
-  const body = await readJson(req);
-  if (!body) return err("Dados inválidos");
+    const body = (await req.json()) as Record<string, unknown>
+    const title = str(body.title, 160)
+    if (title.length < 3) return jsonError('O titulo do produto e obrigatorio.')
+    const priceKz = Math.max(0, Math.round(Number(body.priceKz) || 0))
+    if (priceKz <= 0) return jsonError('Define um preco maior que zero.')
+    const promoRaw = body.promoPriceKz === null || body.promoPriceKz === undefined ? null : Number(body.promoPriceKz)
+    const promoPriceKz = promoRaw && promoRaw > 0 && promoRaw < priceKz ? Math.round(promoRaw) : null
 
-  const name = str(body.name);
-  const description = str(body.description);
-  const price = num(body.price, NaN);
-  if (!name || !description) return err("Nome e descrição são obrigatórios");
-  if (!Number.isFinite(price) || price < 0) return err("Preço inválido");
+    let coverUrl: string | null = null
+    let bannerUrl: string | null = null
+    let fileUrl: string | null = null
+    try {
+      coverUrl = dataUrl(body.coverUrl, 7_000_000)
+      bannerUrl = dataUrl(body.bannerUrl, 7_000_000)
+      fileUrl = dataUrl(body.fileUrl, 70_000_000)
+    } catch {
+      return jsonError('Ficheiro demasiado grande. Maximo: capa/banner 5 MB, produto 50 MB.')
+    }
 
-  // Plano expirado: bloqueia a criação até renovar
-  if (user.plan === "EXPIRED") {
-    return err(
-      "A tua assinatura expirou. Renova ou escolhe um novo plano na aba Assinatura para continuar a criar produtos.",
-      403
-    );
-  }
+    const deliveryLink = str(body.deliveryLink, 500) || null
+    if (deliveryLink && !/^https:\/\/.+/.test(deliveryLink)) {
+      return jsonError('A ligacao de entrega deve ser um URL HTTPS valido.')
+    }
 
-  // Limite de produtos por plano
-  const count = await db.product.count({ where: { ownerId: user.id } });
-  const plan = PLAN_LIMITS[user.plan] ?? PLAN_LIMITS.TRIAL;
-  if (count >= plan.products) {
-    return err(
-      `O teu plano ${plan.label} permite ${plan.products} produtos. Faz upgrade para adicionar mais.`,
-      403
-    );
-  }
-
-  // Funcionalidades exclusivas por plano
-  const pixelIdInput = optStr(body.pixelId);
-  if (pixelIdInput) {
-    const guard = featureGuard(user.plan, "pixel");
-    if (guard) return guard;
-  }
-  if (bool(body.utmifyEnabled, false)) {
-    const guard = featureGuard(user.plan, "utmify");
-    if (guard) return guard;
-  }
-  if ((str(body.accessType, "DOWNLOAD") || "DOWNLOAD") === "MEMBERS") {
-    const guard = featureGuard(user.plan, "members");
-    if (guard) return guard;
-  }
-
-  const slug = await uniqueSlug(name);
-  const modules = parseModules(body.modules);
-
-  const product = await db.product.create({
-    data: {
-      ownerId: user.id,
-      name,
-      description,
-      type: str(body.type, "EBOOK") || "EBOOK",
-      price,
-      slug,
-      image: optStr(body.image),
-      fileUrl: optStr(body.fileUrl),
-      deliveryNote: optStr(body.deliveryNote),
-      headline: optStr(body.headline),
-      checkoutColor: str(body.checkoutColor, "#10B981") || "#10B981",
-      accessType: str(body.accessType, "DOWNLOAD") || "DOWNLOAD",
-      ...(parseCheckoutConfig(body.checkoutConfig) !== undefined
-        ? { checkoutConfig: parseCheckoutConfig(body.checkoutConfig) }
-        : {}),
-      pixelId: pixelIdInput,
-      utmifyEnabled: bool(body.utmifyEnabled, false),
-      ...(modules
-        ? {
-            modules: {
-              create: modules.map((m, mi) => ({
-                title: m.title,
-                order: mi + 1,
-                lessons: {
-                  create: m.lessons.map((l, li) => ({
-                    title: l.title,
-                    content: l.content,
-                    type: l.type,
-                    order: li + 1,
-                  })),
-                },
-              })),
-            },
-          }
-        : {}),
-    },
-    include: {
-      bumps: true,
-      modules: {
-        orderBy: { order: "asc" },
-        include: { lessons: { orderBy: { order: "asc" } } },
+    const product = await db.product.create({
+      data: {
+        sellerId: user.id,
+        title,
+        headline: str(body.headline, 160) || null,
+        description: str(body.description, 4000) || null,
+        category: str(body.category, 60) || 'Infoproduto',
+        productType: str(body.productType, 30) || 'OTHER',
+        priceKz,
+        promoPriceKz,
+        coverUrl,
+        bannerUrl,
+        fileUrl,
+        fileName: str(body.fileName, 200) || null,
+        deliveryLink,
+        active: body.active === undefined ? true : Boolean(body.active),
       },
-    },
-  });
-
-  await db.auditLog.create({
-    data: {
-      actorId: user.id,
-      action: "product.create",
-      target: product.id,
-      meta: JSON.stringify({ name: product.name, price: product.price, type: product.type }),
-    },
-  });
-
-  return ok({ product }, { status: 201 });
+    })
+    return Response.json({ ok: true, product })
+  } catch (err) {
+    return handleRouteError(err)
+  }
 }

@@ -1,0 +1,93 @@
+import { db } from '@/lib/db'
+import { jsonError, handleRouteError } from '@/lib/session'
+
+type Ctx = { params: Promise<{ id: string }> }
+
+// Public order status (buyer returns to this page via ?o=<id>).
+export async function GET(_req: Request, { params }: Ctx) {
+  try {
+    const { id } = await params
+    const order = await db.order.findUnique({
+      where: { id },
+      include: {
+        product: {
+          select: { title: true, coverUrl: true, fileUrl: true, fileName: true, deliveryLink: true, sellerId: true },
+        },
+        seller: { select: { name: true } },
+      },
+    })
+    if (!order) return jsonError('Encomenda nao encontrada.', 404)
+
+    return Response.json({
+      order: {
+        id: order.id,
+        number: order.number,
+        status: order.status,
+        provider: order.provider,
+        entity: order.entity,
+        reference: order.reference,
+        productKz: order.productKz,
+        bumpKz: order.bumpKz,
+        discountKz: order.discountKz,
+        totalKz: order.totalKz,
+        proofName: order.proofName,
+        rejectReason: order.rejectReason,
+        createdAt: order.createdAt,
+        reviewedAt: order.reviewedAt,
+        buyerName: order.buyerName,
+        buyerEmail: order.buyerEmail,
+      },
+      product: {
+        title: order.product.title,
+        coverUrl: order.product.coverUrl,
+      },
+      sellerName: order.seller.name,
+    })
+  } catch (err) {
+    return handleRouteError(err)
+  }
+}
+
+// Buyer uploads the payment proof (comprovativo): screenshot or PDF, up to 10 MB.
+export async function PATCH(req: Request, { params }: Ctx) {
+  try {
+    const { id } = await params
+    const body = (await req.json()) as { proofName?: string; proofUrl?: string }
+    const proofName = (body.proofName ?? '').trim().slice(0, 200) || 'comprovativo'
+    const proofUrl = body.proofUrl ?? ''
+
+    if (!proofUrl.startsWith('data:')) return jsonError('Comprovativo invalido.')
+    // ~10 MB binary -> ~13.6M base64 chars.
+    if (proofUrl.length > 14_000_000) {
+      return jsonError('O comprovativo nao pode exceder 10 MB.')
+    }
+
+    const order = await db.order.findUnique({ where: { id } })
+    if (!order) return jsonError('Encomenda nao encontrada.', 404)
+    if (order.status === 'APPROVED') return jsonError('Esta encomenda ja foi aprovada.')
+    if (order.status === 'REJECTED') {
+      return jsonError('Esta encomenda nao foi confirmada. Contacta o vendedor.')
+    }
+
+    const updated = await db.order.update({
+      where: { id },
+      data: { status: 'PROOF_SENT', proofName, proofUrl },
+    })
+
+    await db.notification.create({
+      data: {
+        userId: order.sellerId,
+        title: `Comprovativo recebido #${order.number}`,
+        body: 'O comprador enviou o comprovativo. Confere no extrato e confirma o pagamento.',
+        kind: 'ORDER',
+      },
+    })
+
+    return Response.json({
+      ok: true,
+      order: { id: updated.id, number: updated.number, status: updated.status },
+    })
+  } catch (err) {
+    return handleRouteError(err)
+  }
+}
