@@ -238,13 +238,11 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
         ) : !order ? (
           <div className="space-y-6">
             {product.bannerUrl && (
-              
               <img src={product.bannerUrl} alt={`Banner de ${product.title}`} className="w-full rounded-xl border border-white/10 object-cover max-h-48" />
             )}
             <div className="flex flex-col sm:flex-row gap-5">
               {product.coverUrl &&
                 (product.coverUrl.startsWith('data:image') ? (
-                  
                   <img src={product.coverUrl} alt={`Capa de ${product.title}`} className="w-full sm:w-40 h-40 rounded-xl border border-white/10 object-cover" />
                 ) : null)}
               <div className="flex-1">
