@@ -19,6 +19,7 @@ export type Subscription = {
 export type Product = {
   id: string
   sellerId: string
+  slug?: string | null
   title: string
   headline: string | null
   description: string | null
@@ -31,6 +32,13 @@ export type Product = {
   fileUrl?: string | null
   fileName?: string | null
   deliveryLink: string | null
+  checkoutHeadline?: string | null
+  checkoutSubtext?: string | null
+  countdownEnabled?: boolean
+  countdownMinutes?: number
+  showBumps?: boolean
+  badgeText?: string | null
+  guaranteeText?: string | null
   active: boolean
   createdAt: string
   _count?: { bumps: number; orders: number }
@@ -56,6 +64,8 @@ export type OrderRow = {
   totalKz: number
   status: string
   provider: string
+  hasProof?: boolean
+  aiVerdict?: string | null
   createdAt: string
   reviewedAt?: string | null
   utmSource?: string | null
@@ -76,6 +86,24 @@ export type OrderFull = OrderRow & {
   proofName: string | null
   proofUrl: string | null
   rejectReason: string | null
+  aiVerdict?: string | null
+  aiAnalysis?: string | null
+  aiAnalyzedAt?: string | null
+}
+
+export type ProofAnalysis = {
+  verdict: 'APPROVED' | 'REJECTED' | 'UNCERTAIN'
+  confidence: number
+  isPaymentProof: boolean
+  summary: string
+  detected: {
+    amountKz: number | null
+    entity: string | null
+    reference: string | null
+    provider: string | null
+    date: string | null
+  }
+  warnings: string[]
 }
 
 export type Metrics = {
@@ -182,6 +210,34 @@ export type AdminOverview = {
   }>
 }
 
+export type WebhookDeliveryRow = {
+  id: string
+  webhookId: string
+  event: string
+  status: string
+  statusCode: number | null
+  error: string | null
+  createdAt: string
+  webhook?: { plan: string; url: string }
+}
+
+export type AdminProduct = {
+  id: string
+  sellerId: string
+  sellerName: string
+  sellerEmail: string
+  title: string
+  category: string
+  productType: string
+  priceKz: number
+  promoPriceKz: number | null
+  coverUrl: string | null
+  active: boolean
+  slug: string | null
+  createdAt: string
+  _count?: { bumps: number; orders: number }
+}
+
 export type NotificationItem = {
   id: string
   title: string
@@ -202,6 +258,13 @@ export type CheckoutProduct = {
   promoPriceKz: number | null
   coverUrl: string | null
   bannerUrl: string | null
+  checkoutHeadline?: string | null
+  checkoutSubtext?: string | null
+  countdownEnabled?: boolean
+  countdownMinutes?: number
+  showBumps?: boolean
+  badgeText?: string | null
+  guaranteeText?: string | null
   sellerName: string
 }
 
@@ -252,6 +315,33 @@ export function fileToDataUrl(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('Nao foi possivel ler o ficheiro.'))
     reader.readAsDataURL(file)
   })
+}
+
+// Rasterize (SVG included) + downscale + compress any image to a JPEG/PNG data URL.
+// Keeps uploads small and makes them readable by the AI vision model.
+export async function imageToNormalizedDataUrl(file: File, maxDim = 1600): Promise<string> {
+  const raw = await fileToDataUrl(file)
+  if (file.type === 'application/pdf') return raw
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image()
+      image.onload = () => resolve(image)
+      image.onerror = () => reject(new Error('Imagem invalida.'))
+      image.src = raw
+    })
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1))
+    const w = Math.max(1, Math.round((img.width || 1) * scale))
+    const h = Math.max(1, Math.round((img.height || 1) * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return raw
+    ctx.drawImage(img, 0, 0, w, h)
+    return canvas.toDataURL('image/jpeg', 0.86)
+  } catch {
+    return raw
+  }
 }
 
 export function downloadCsv(filename: string, rows: Array<Record<string, unknown>>) {
