@@ -414,6 +414,8 @@ const emptyProductForm = {
   fileName: '' as string | null,
   checkoutHeadline: '',
   checkoutSubtext: '',
+  paypayReference: '',
+  ekwanzaReference: '',
   countdownEnabled: true,
   countdownMinutes: '15',
   showBumps: true,
@@ -579,6 +581,8 @@ function ProductsSection() {
       fileName: p.fileName ?? null,
       checkoutHeadline: p.checkoutHeadline ?? '',
       checkoutSubtext: p.checkoutSubtext ?? '',
+      paypayReference: p.paypayReference ?? '',
+      ekwanzaReference: p.ekwanzaReference ?? '',
       countdownEnabled: p.countdownEnabled ?? true,
       countdownMinutes: String(p.countdownMinutes ?? 15),
       showBumps: p.showBumps ?? true,
@@ -618,6 +622,8 @@ function ProductsSection() {
         fileName: form.fileName,
         checkoutHeadline: form.checkoutHeadline,
         checkoutSubtext: form.checkoutSubtext,
+        paypayReference: form.paypayReference,
+        ekwanzaReference: form.ekwanzaReference,
         countdownEnabled: form.countdownEnabled,
         countdownMinutes: Number(form.countdownMinutes) || 15,
         showBumps: form.showBumps,
@@ -899,6 +905,38 @@ function ProductsSection() {
                   <Input className="bg-white/5 border-white/10" value={form.checkoutSubtext} onChange={(e) => setForm({ ...form, checkoutSubtext: e.target.value })} placeholder="Ex.: Acesso imediato apos aprovacao do pagamento" />
                 </div>
                 <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4 sm:col-span-2 space-y-3">
+                  <div>
+                    <Label>Pagamento por referencia</Label>
+                    <p className="text-[11px] text-zinc-600 mt-0.5">
+                      Entidades fixas da plataforma — PayPay <span className="text-white font-semibold">10116</span> · E-Kwanza{' '}
+                      <span className="text-white font-semibold">525</span>. Define abaixo a referencia que o comprador vai pagar.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <Label>Referencia PayPay</Label>
+                      <Input
+                        className="bg-white/5 border-white/10"
+                        value={form.paypayReference}
+                        onChange={(e) => setForm({ ...form, paypayReference: e.target.value })}
+                        placeholder="Ex.: 912345678"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Referencia E-Kwanza</Label>
+                      <Input
+                        className="bg-white/5 border-white/10"
+                        value={form.ekwanzaReference}
+                        onChange={(e) => setForm({ ...form, ekwanzaReference: e.target.value })}
+                        placeholder="Ex.: 912345678"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-zinc-600">
+                    Se deixares vazio, a RIVO gera uma referencia automatica por encomenda. O nome do titular nunca e mostrado ao comprador.
+                  </p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4 sm:col-span-2 space-y-3">
                   <div className="flex items-center justify-between">
                     <div>
                       <Label>Countdown no checkout</Label>
@@ -940,6 +978,7 @@ function ProductsSection() {
                   <p><span className="text-zinc-500 text-xs block">Imagens</span>{form.coverUrl ? 'capa ok' : 'sem capa'} &middot; {form.bannerUrl ? 'banner ok' : 'sem banner'}</p>
                   <p><span className="text-zinc-500 text-xs block">Entrega</span>{form.fileUrl ? (form.fileName ?? 'ficheiro') : form.deliveryLink ? 'link externo' : 'nenhuma definida'}</p>
                   <p><span className="text-zinc-500 text-xs block">Checkout</span>{form.checkoutHeadline ? 'headline propria' : 'headline padrao'} &middot; countdown {form.countdownEnabled ? `${form.countdownMinutes} min` : 'desligado'} &middot; bumps {form.showBumps ? 'visiveis' : 'escondidos'}</p>
+                  <p><span className="text-zinc-500 text-xs block">Pagamento</span>PayPay 10116{form.paypayReference ? ` · ref ${form.paypayReference}` : ' · ref auto'} / E-Kwanza 525{form.ekwanzaReference ? ` · ref ${form.ekwanzaReference}` : ' · ref auto'}</p>
                   <p><span className="text-zinc-500 text-xs block">Estado</span>{form.active ? 'activo no catalogo' : 'inactivo'}</p>
                 </div>
                 {form.id && (() => {
@@ -1820,55 +1859,27 @@ export function TrackingSection({ adminView = false }: { adminView?: boolean }) 
 
 /* ================= Integracoes ================= */
 
+// Payment routing is platform-managed: entities are fixed and the payment
+// reference is defined manually by the producer on each product (wizard).
 function IntegrationsSection() {
-  const { toast } = useToast()
-  const [paypay, setPaypay] = useState({ accountName: '', entity: '' })
-  const [ekwanza, setEkwanza] = useState({ entity: '' })
-  const [multicaixa, setMulticaixa] = useState({ accountName: '' })
-
-  useEffect(() => {
-    apiGet<{ integrations: Integration[] }>('/api/integrations').then((d) => {
-      const pp = d.integrations.find((i) => i.provider === 'PAYPAY')
-      setPaypay({ accountName: pp?.accountName ?? '', entity: pp?.entity ?? '' })
-      const ek = d.integrations.find((i) => i.provider === 'EKWANZA')
-      setEkwanza({ entity: ek?.entity ?? '' })
-      const mc = d.integrations.find((i) => i.provider === 'MULTICAIXA')
-      setMulticaixa({ accountName: mc?.accountName ?? '' })
-    })
-  }, [])
-
-  async function save() {
-    try {
-      await apiSend('/api/integrations', 'PUT', {
-        integrations: [
-          { provider: 'PAYPAY', ...paypay },
-          { provider: 'EKWANZA', ...ekwanza },
-          { provider: 'MULTICAIXA', ...multicaixa },
-        ],
-      })
-      toast({ title: 'Dados de pagamento guardados.', description: 'Usa os dados da tua propria conta. Os comprovativos devem ser conferidos antes de confirmar um pagamento.' })
-    } catch (e) {
-      toast({ title: 'Erro ao guardar', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
-    }
-  }
-
   return (
     <div className="space-y-5 max-w-3xl">
       <div>
         <h2 className="text-2xl font-bold font-manrope text-white">Integracoes</h2>
-        <p className="text-sm text-zinc-500">Disponibiliza pagamentos por referencia atraves de PayPay e E-Kwanza e acompanha o estado das encomendas.</p>
+        <p className="text-sm text-zinc-500">Dados de pagamento por referencia usados nos teus checkouts.</p>
       </div>
 
       <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6 space-y-4">
         <h3 className="font-semibold font-manrope text-white">PayPay</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <Label>Nome da conta</Label>
-            <Input className="bg-white/5 border-white/10" value={paypay.accountName} onChange={(e) => setPaypay({ ...paypay, accountName: e.target.value })} />
+            <Label>Entidade (fixa da plataforma)</Label>
+            <Input className="bg-white/5 border-white/10" value="10116" disabled />
           </div>
           <div className="space-y-1.5">
-            <Label>Entidade PayPay</Label>
-            <Input className="bg-white/5 border-white/10" value={paypay.entity} onChange={(e) => setPaypay({ ...paypay, entity: e.target.value })} placeholder="Ex.: 0045" />
+            <Label>Referencia</Label>
+            <Input className="bg-white/5 border-white/10" value="Definida por produto no assistente de criacao" disabled />
+            <p className="text-[11px] text-zinc-600">Passo &quot;Checkout&quot; do assistente — campo Referencia PayPay.</p>
           </div>
         </div>
       </div>
@@ -1877,25 +1888,26 @@ function IntegrationsSection() {
         <h3 className="font-semibold font-manrope text-white">E-Kwanza</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <Label>Entidade E-Kwanza</Label>
-            <Input className="bg-white/5 border-white/10" value={ekwanza.entity} onChange={(e) => setEkwanza({ entity: e.target.value })} placeholder="Ex.: 00100" />
+            <Label>Entidade (fixa da plataforma)</Label>
+            <Input className="bg-white/5 border-white/10" value="525" disabled />
           </div>
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6 space-y-4">
-        <h3 className="font-semibold font-manrope text-white">Multicaixa Express</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <Label>Numero / conta associada</Label>
-            <Input className="bg-white/5 border-white/10" value={multicaixa.accountName} onChange={(e) => setMulticaixa({ accountName: e.target.value })} placeholder="+244 9XX XXX XXX" />
+            <Label>Referencia</Label>
+            <Input className="bg-white/5 border-white/10" value="Definida por produto no assistente de criacao" disabled />
+            <p className="text-[11px] text-zinc-600">Passo &quot;Checkout&quot; do assistente — campo Referencia E-Kwanza.</p>
           </div>
         </div>
       </div>
 
-      <Button className="bg-[#ef233c] hover:bg-red-700 text-white" onClick={save}>
-        Guardar dados de pagamento
-      </Button>
+      <div className="rounded-xl border border-[#ef233c]/30 bg-[#ef233c]/[0.05] p-5 space-y-2">
+        <h3 className="font-semibold font-manrope text-white text-sm">Como funciona</h3>
+        <ul className="text-sm text-zinc-300 space-y-1.5 list-disc list-inside">
+          <li>A entidade e fixa para toda a plataforma: PayPay 10116 e E-Kwanza 525.</li>
+          <li>A referencia de pagamento e adicionada manualmente por ti, ao criar ou editar cada produto.</li>
+          <li>O nome do titular nao e mostrado ao comprador em lado nenhum do checkout.</li>
+          <li>Se um produto nao tiver referencia definida, a RIVO gera uma automatica por encomenda.</li>
+        </ul>
+      </div>
     </div>
   )
 }
