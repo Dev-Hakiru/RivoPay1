@@ -37,10 +37,6 @@ export function RivoBackground({ dim = false }: { dim?: boolean }) {
   )
 }
 
-export function GradientBlur() {
-  return <div className="gradient-blur" aria-hidden="true" />
-}
-
 export function ShinyCta({
   children,
   onClick,
@@ -84,7 +80,7 @@ export function AppFooter() {
 
 export function LandingFooter() {
   return (
-    <footer className="relative z-10 mt-auto bg-black border-t border-zinc-900 pt-16 pb-8 overflow-hidden">
+    <footer className="relative z-[60] mt-auto bg-black border-t border-zinc-900 pt-16 pb-8 overflow-hidden">
       <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 md:grid-cols-4 gap-10 mb-16 relative z-10">
         <div className="md:col-span-2">
           <div className="mb-4">

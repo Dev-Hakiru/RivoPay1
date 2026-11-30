@@ -53,7 +53,6 @@ export function providerLabel(provider: string): string {
   const map: Record<string, string> = {
     PAYPAY: 'PayPay (referencia)',
     EKWANZA: 'E-Kwanza (referencia)',
-    MULTICAIXA: 'Multicaixa Express',
   }
   return map[provider] ?? provider
 }
