@@ -28,7 +28,6 @@ export type ProofContext = {
 const PROVIDER_NAMES: Record<string, string> = {
   PAYPAY: 'PayPay',
   EKWANZA: 'E-Kwanza',
-  MULTICAIXA: 'Multicaixa Express',
 }
 
 function extractJson(text: string): unknown {
