@@ -24,7 +24,7 @@ const STEPS = [
   {
     n: '04',
     title: 'Confirma e entrega',
-    body: 'O comprador paga por referencia ou Multicaixa Express e envia o comprovativo. Aprova e o produto e entregue automaticamente.',
+    body: 'O comprador paga por referencia (PayPay ou E-Kwanza) e envia o comprovativo. Aprova e o produto e entregue automaticamente.',
   },
 ]
 
@@ -32,7 +32,7 @@ const FEATURES = [
   {
     icon: Wallet,
     title: 'Pagamentos por referencia',
-    body: 'Prepara pagamentos por referencia atraves de PayPay e E-Kwanza, com instrucoes claras no checkout. Ou Multicaixa Express.',
+    body: 'Prepara pagamentos por referencia atraves de PayPay (entidade 10116) e E-Kwanza (entidade 525), com instrucoes claras no checkout.',
     span: 'lg:col-span-2 lg:row-span-2',
     featured: true,
   },
@@ -203,7 +203,6 @@ export function Landing({
             <div className="flex flex-wrap justify-center gap-7 md:gap-14 items-center w-full font-manrope font-semibold text-zinc-300 text-sm">
               <div className="flex items-center gap-2"><div className="w-6 h-6 bg-white/15 rounded-full" />PayPay</div>
               <div className="flex items-center gap-2"><div className="w-6 h-6 bg-white/15 rounded-full" />E-Kwanza</div>
-              <div className="flex items-center gap-2"><div className="w-6 h-6 bg-white/15 rounded-full" />Multicaixa Express</div>
               <div className="flex items-center gap-2"><div className="w-6 h-6 bg-white/15 rounded-full" />Meta Pixel</div>
               <div className="flex items-center gap-2"><div className="w-6 h-6 bg-white/15 rounded-full" />UTMify</div>
             </div>
