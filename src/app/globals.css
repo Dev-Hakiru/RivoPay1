@@ -157,17 +157,6 @@
     1500px 500px #fff, 600px 1700px #fff, 1300px 900px #fff, 250px 100px #fff, 1750px 1600px #fff;
 }
 
-.gradient-blur {
-  position: fixed;
-  z-index: 40;
-  inset: 0 0 auto 0;
-  height: 120px;
-  pointer-events: none;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.8), transparent);
-  backdrop-filter: blur(8px);
-  mask-image: linear-gradient(to bottom, black, transparent);
-}
-
 .shiny-cta {
   --gradient-angle: 0deg;
   position: relative;
