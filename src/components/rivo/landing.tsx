@@ -1,6 +1,6 @@
 'use client'
 
-import { ArrowRight, Bot, Check, Code, FileDown, Layers, MousePointerClick, Radar, Wallet, Zap } from 'lucide-react'
+import { ArrowRight, Check, FileDown, Layers, MousePointerClick, Radar, Wallet, Zap } from 'lucide-react'
 import { Logo, ShinyCta, LandingFooter, RivoBackground } from '@/components/rivo/chrome'
 import { PLANS, kz } from '@/lib/rivo'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
@@ -243,7 +243,7 @@ export function Landing({
       <section id="features" className="py-24 px-6">
         <div className="max-w-7xl mx-auto">
           <div className="mb-14 text-center max-w-3xl mx-auto">
-            <h2 className="text-3xl md:text-5xl font-semibold text-white tracking-tight font-manrope mb-5">
+            <h2 className="text-3xl md:text-5xl font-semibold text-white font-manrope mb-5">
               O sistema operativo para <br />
               <span className="text-[#ef233c]">produtores digitais</span>
             </h2>
@@ -287,28 +287,23 @@ export function Landing({
         </div>
       </section>
 
-      {/* Testimonial */}
+      {/* Value band (no fictitious testimonials) */}
       <div className="w-full bg-[#ef233c] py-16 px-6">
         <div className="max-w-4xl mx-auto text-center">
-          <div className="flex justify-center gap-1 text-black mb-6">
-            {[0, 1, 2, 3, 4].map((i) => (
-              <svg key={i} className="w-6 h-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12 2l2.9 6.26L21.5 9.3l-4.75 4.41L18 20.5 12 17l-6 3.5 1.25-6.79L2.5 9.3l6.6-1.04L12 2z" />
-              </svg>
-            ))}
-          </div>
-          <h3 className="text-2xl md:text-4xl font-bold text-black font-manrope leading-tight mb-8">
-            &quot;A RIVO mudou por completo a forma como vendo. O que levava semanas agora leva horas — e sem
-            comissao em cada venda.&quot;
+          <h3 className="text-2xl md:text-4xl font-bold text-black font-manrope leading-tight mb-10">
+            Sem comissao por venda. Pagamentos por referencia. Entrega automatica apos aprovacao.
           </h3>
-          <div className="flex items-center justify-center gap-4">
-            <div className="w-12 h-12 bg-black rounded-full overflow-hidden flex items-center justify-center">
-              <Bot className="text-white w-6 h-6" />
-            </div>
-            <div className="text-left">
-              <div className="text-black font-bold text-lg font-manrope">Ana Domingos</div>
-              <div className="text-black/70 font-medium text-sm">Criadora de conteudo a trabalhar num produto digital</div>
-            </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 text-black">
+            {[
+              { title: '0%', body: 'Comissao da RIVO sobre as tuas vendas' },
+              { title: '10116 / 525', body: 'Entidades PayPay e E-Kwanza prontas a usar' },
+              { title: '3 dias', body: 'Teste gratuito com acesso completo' },
+            ].map((b) => (
+              <div key={b.title} className="rounded-xl bg-black/10 border border-black/20 p-5">
+                <p className="text-2xl font-bold font-manrope mb-1">{b.title}</p>
+                <p className="text-sm font-medium text-black/80">{b.body}</p>
+              </div>
+            ))}
           </div>
         </div>
       </div>
