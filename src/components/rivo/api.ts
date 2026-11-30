@@ -320,6 +320,51 @@ export async function apiSend<T>(url: string, method: 'POST' | 'PATCH' | 'PUT' |
   return (await res.json()) as T
 }
 
+// Chunked file upload: slices the file into ~900 KB base64 blocks so no single
+// request ever carries a huge body (fixes the 502 on slow gateways).
+export async function uploadFileChunked(
+  file: File,
+  kind: 'IMAGE' | 'PRODUCT_FILE',
+  onProgress?: (pct: number) => void,
+): Promise<{ url: string; fileName: string }> {
+  const init = await apiSend<{ uploadId: string; chunkSize: number }>('/api/uploads', 'POST', {
+    phase: 'init',
+    kind,
+    fileName: file.name,
+    mime: file.type || 'application/octet-stream',
+    size: file.size,
+  })
+  const chunkSize = Math.min(Math.max(init.chunkSize || 900_000, 100_000), 1_400_000)
+  const total = Math.ceil(file.size / chunkSize)
+  try {
+    for (let i = 0; i < total; i++) {
+      const slice = file.slice(i * chunkSize, Math.min((i + 1) * chunkSize, file.size))
+      const buf = new Uint8Array(await slice.arrayBuffer())
+      let bin = ''
+      const step = 0x8000
+      for (let j = 0; j < buf.length; j += step) {
+        bin += String.fromCharCode(...buf.subarray(j, Math.min(j + step, buf.length)))
+      }
+      await apiSend<{ received: number }>('/api/uploads', 'POST', {
+        phase: 'chunk',
+        uploadId: init.uploadId,
+        data: btoa(bin),
+      })
+      if (onProgress) onProgress(Math.round(((i + 1) / total) * 100))
+    }
+    const done = await apiSend<{ url: string; fileName: string }>('/api/uploads', 'POST', {
+      phase: 'finish',
+      uploadId: init.uploadId,
+    })
+    return { url: done.url, fileName: done.fileName }
+  } catch (e) {
+    try {
+      await apiSend('/api/uploads', 'POST', { phase: 'abort', uploadId: init.uploadId })
+    } catch {}
+    throw e
+  }
+}
+
 export function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useToast } from '@/hooks/use-toast'
-import { GradientBlur, RivoBackground, AuthDialog } from '@/components/rivo/chrome'
+import { RivoBackground, AuthDialog } from '@/components/rivo/chrome'
 import { Landing } from '@/components/rivo/landing'
 import { apiGet, type SessionUser, type Subscription } from '@/components/rivo/api'
 
@@ -80,16 +80,13 @@ export default function Page() {
 
   useEffect(() => {
     const t0 = setTimeout(syncFromUrl, 0)
-    // Returning users get a splash instead of a landing flash; visitors render instantly.
-    const likelyLoggedIn = (() => {
+    const t1 = setTimeout(() => {
+      // Returning users get a splash instead of a landing flash; visitors render instantly.
       try {
-        return localStorage.getItem(LOGGED_IN_KEY) === '1'
-      } catch {
-        return false
-      }
-    })()
-    if (likelyLoggedIn) setCheckingSession(true)
-    const t1 = setTimeout(() => void loadMe(), 0)
+        if (localStorage.getItem(LOGGED_IN_KEY) === '1') setCheckingSession(true)
+      } catch {}
+      void loadMe()
+    }, 0)
     const onPop = () => syncFromUrl()
     // Kill back/forward-cache restores: after logout, browsers may resurrect the
     // workspace from cache even though the session is dead on the server.
@@ -129,21 +126,11 @@ export default function Page() {
 
   // Public checkout takes precedence (shareable links with ?p=).
   if (checkoutId) {
-    return (
-      <>
-        <GradientBlur />
-        <CheckoutView productId={checkoutId} onHome={goHome} />
-      </>
-    )
+    return <CheckoutView productId={checkoutId} onHome={goHome} />
   }
 
   if (orderId) {
-    return (
-      <>
-        <GradientBlur />
-        <OrderStatusView orderId={orderId} onHome={goHome} />
-      </>
-    )
+    return <OrderStatusView orderId={orderId} onHome={goHome} />
   }
 
   const user = boot?.user ?? null
@@ -164,7 +151,6 @@ export default function Page() {
   // and swaps into the workspace if a session exists.
   return (
     <>
-      <GradientBlur />
       <Landing onGetStarted={() => openAuth('register')} onLogin={() => openAuth('login')} />
       <AuthDialog
         open={authOpen || loggedOut}
