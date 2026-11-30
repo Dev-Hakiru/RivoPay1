@@ -36,14 +36,13 @@ import {
   apiSend,
   downloadCsv,
   type AdminOverview,
-  type AdminProduct,
   type OrderFull,
   type OrderRow,
   type SessionUser,
   type WebhookDeliveryRow,
 } from '@/components/rivo/api'
 import { AiAnalysisPanel, AiVerdictBadge } from '@/components/rivo/ai-panel'
-import { BumpsSection, CustomersSection, ProofsSection, TrackingSection } from '@/components/rivo/producer'
+import { BumpsSection, CustomersSection, ProofsSection, ProductsSection, TrackingSection } from '@/components/rivo/producer'
 import { PLANS, fmtDate, fmtDateTime, kz, planLabel, providerLabel, statusLabel } from '@/lib/rivo'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -130,7 +129,7 @@ export function AdminApp({ user, onLogout, initialSection }: { user: SessionUser
         <aside
           className={`${
             sidebarOpen ? 'block' : 'hidden'
-          } lg:block fixed lg:sticky top-[57px] lg:top-0 left-0 w-64 h-[calc(100vh-57px)] z-30 bg-[#050505] border-r border-white/5 p-4 self-start`}
+          } lg:block fixed lg:sticky top-[57px] left-0 w-64 h-[calc(100vh-57px)] lg:h-auto lg:max-h-[calc(100vh-57px)] lg:overflow-y-auto thin-scroll z-30 bg-[#050505] border-r border-white/5 p-4 self-start`}
         >
           <nav className="space-y-1">
             {NAV_GROUPS.map((group, gi) => (
@@ -674,102 +673,7 @@ function AdminOrdersSection() {
 /* ================= Produtos (todas as lojas) ================= */
 
 function AdminProductsSection() {
-  const { toast } = useToast()
-  const [products, setProducts] = useState<AdminProduct[]>([])
-  const [loading, setLoading] = useState(true)
-  const [q, setQ] = useState('')
-
-  async function load() {
-    setLoading(true)
-    try {
-      const data = await apiGet<{ products: AdminProduct[] }>('/api/admin/products')
-      setProducts(data.products)
-    } catch (e) {
-      toast({ title: 'Erro ao carregar produtos', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    void load()
-  }, [])
-
-  async function toggleActive(p: AdminProduct) {
-    await apiSend(`/api/products/${p.id}`, 'PATCH', { active: !p.active })
-    await load()
-  }
-
-  async function remove(p: AdminProduct) {
-    await apiSend(`/api/products/${p.id}`, 'DELETE')
-    toast({ title: 'Produto removido' })
-    await load()
-  }
-
-  const filtered = q.trim()
-    ? products.filter((p) =>
-        `${p.title} ${p.sellerName} ${p.sellerEmail} ${p.category}`.toLowerCase().includes(q.trim().toLowerCase()),
-      )
-    : products
-
-  return (
-    <div className="space-y-5">
-      <div>
-        <h2 className="text-2xl font-bold font-manrope text-white">Produtos (todas as lojas)</h2>
-        <p className="text-sm text-zinc-500">{products.length} produtos publicados na plataforma.</p>
-      </div>
-
-      <Input
-        className="bg-white/5 border-white/10 max-w-md"
-        placeholder="Pesquisar por produto ou vendedor"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-      />
-
-      {loading ? (
-        <p className="text-sm text-zinc-500">A carregar produtos...</p>
-      ) : filtered.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/15 p-12 text-center">
-          <Package className="w-10 h-10 text-zinc-700 mx-auto mb-3" />
-          <p className="text-zinc-400">Nenhum produto encontrado.</p>
-        </div>
-      ) : (
-        <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[36rem] overflow-y-auto thin-scroll">
-          {filtered.map((p) => (
-            <div key={p.id} className="flex flex-col md:flex-row md:items-center gap-3 p-4 border-b border-white/5 last:border-0">
-              {p.coverUrl?.startsWith('data:image') ? (
-                <img src={p.coverUrl} alt={`Capa de ${p.title}`} className="w-12 h-12 rounded-lg object-cover border border-white/10" />
-              ) : (
-                <div className="w-12 h-12 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center">
-                  <Package className="w-5 h-5 text-zinc-600" />
-                </div>
-              )}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="font-semibold text-white font-manrope truncate">{p.title}</p>
-                  <Badge variant="outline" className="border-white/15 text-zinc-400 text-[10px]">{p.category}</Badge>
-                  {p.active ? (
-                    <Badge className="bg-[#ef233c]/15 text-red-200 border border-[#ef233c]/40 text-[10px]">Activo</Badge>
-                  ) : (
-                    <Badge variant="outline" className="border-white/15 text-zinc-500 text-[10px]">Inactivo</Badge>
-                  )}
-                </div>
-                <p className="text-xs text-zinc-500 mt-0.5 truncate">
-                  {p.sellerName} ({p.sellerEmail}) &middot; {kz(p.promoPriceKz ?? p.priceKz)} &middot; {p._count?.orders ?? 0} encomendas
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <Switch checked={p.active} onCheckedChange={() => void toggleActive(p)} aria-label="Activar produto" />
-                <Button variant="ghost" size="icon" className="text-zinc-500 hover:text-red-400" onClick={() => void remove(p)} aria-label="Remover produto">
-                  <Trash2 className="w-4 h-4" />
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
+  return <ProductsSection adminView />
 }
 
 function ReportsSection() {
@@ -827,7 +731,7 @@ function ReportsSection() {
                   <XAxis dataKey="dia" tick={{ fill: '#71717a', fontSize: 11 }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fill: '#71717a', fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} width={30} />
                   <ChartTooltip contentStyle={{ background: '#000', border: '1px solid rgba(239,35,60,0.4)', borderRadius: 12, color: '#fff' }} />
-                  <Bar dataKey="encomendas" fill="#ffffff" radius={[6, 6, 0, 0]} name="Encomendas" />
+                  <Bar dataKey="encomendas" fill="#ef233c" radius={[6, 6, 0, 0]} name="Encomendas" />
                 </BarChart>
               </ResponsiveContainer>
             </div>
