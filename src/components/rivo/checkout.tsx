@@ -15,7 +15,6 @@ import {
   Loader2,
   Lock,
   ShieldCheck,
-  Smartphone,
   Timer,
   Trash2,
   UploadCloud,
@@ -37,12 +36,11 @@ import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useToast } from '@/hooks/use-toast'
 
-type Provider = 'PAYPAY' | 'EKWANZA' | 'MULTICAIXA'
+type Provider = 'PAYPAY' | 'EKWANZA'
 
 const PROVIDERS: Array<{ id: Provider; label: string; hint: string }> = [
   { id: 'PAYPAY', label: 'PayPay', hint: 'Referencia no ATM ou app' },
   { id: 'EKWANZA', label: 'E-Kwanza', hint: 'Pagamento por referencia' },
-  { id: 'MULTICAIXA', label: 'Multicaixa Express', hint: 'Paga pelo app oficial' },
 ]
 
 const PROVIDER_STEPS: Record<Provider, string[]> = {
@@ -57,12 +55,6 @@ const PROVIDER_STEPS: Record<Provider, string[]> = {
     'Escolhe "Pagamentos" e depois "Pagamento por Referencia".',
     'Introduz a entidade, a referencia e confirma o valor.',
     'Finaliza e guarda a captura do comprovativo.',
-  ],
-  MULTICAIXA: [
-    'Abre o app Multicaixa Express no teu telefone.',
-    'Escolhe "Pagamentos" e depois "Por Referencia".',
-    'Introduz a entidade, a referencia e o valor indicado.',
-    'Confirma com o teu PIN e guarda o comprovativo.',
   ],
 }
 
@@ -594,7 +586,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                             <span className="text-sm font-semibold text-white font-manrope">{b.title}</span>
                             <span className="text-sm font-bold text-[#ef233c]">{kz(b.priceKz)}</span>
                           </div>
-                          {b.description && <p className="text-xs text-zinc-400 mt-0.5">{b.description}</p>}
+                          {b.description && <p className="text-xs text-zinc-400 mt-0.5">{b.description}</p>
                         </div>
                       </label>
                     ))}
@@ -603,7 +595,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
 
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 space-y-3">
                   <h2 className="font-semibold font-manrope text-white">Metodo de pagamento</h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {PROVIDERS.map((p) => (
                       <button
                         key={p.id}
@@ -615,7 +607,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                         }`}
                       >
                         <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                          {p.id === 'MULTICAIXA' ? <Smartphone className="w-4 h-4 text-[#ef233c]" /> : <Banknote className="w-4 h-4 text-[#ef233c]" />}
+                          <Banknote className="w-4 h-4 text-[#ef233c]" />
                           {p.label}
                         </div>
                         <div className="text-[11px] text-zinc-500 mt-1">{p.hint}</div>
