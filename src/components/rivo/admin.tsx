@@ -206,9 +206,85 @@ function useOverview(refreshKey = 0) {
   return { data, loading, load }
 }
 
+const PLAN_DURATIONS: Array<{ value: number; label: string }> = [
+  { value: 7, label: '7 dias' },
+  { value: 30, label: '30 dias' },
+  { value: 90, label: '90 dias' },
+  { value: 365, label: '365 dias' },
+  { value: 36500, label: 'Ilimitado' },
+]
+
+function PlanDialog({ seller, onClose }: { seller: AdminOverview['sellers'][number]; onClose: () => void }) {
+  const { toast } = useToast()
+  const [plan, setPlan] = useState(seller.subscription?.plan ?? 'TRIAL')
+  const [days, setDays] = useState(30)
+  const [saving, setSaving] = useState(false)
+
+  async function apply() {
+    setSaving(true)
+    try {
+      await apiSend('/api/admin/overview', 'POST', { action: 'setPlan', userId: seller.id, plan, days })
+      toast({
+        title: 'Plano actualizado',
+        description: `${seller.name} ficou com ${planLabel(plan)} ${days >= 36500 ? 'ilimitado' : `por ${days} dias`}.`,
+      })
+      onClose()
+    } catch (e) {
+      toast({ title: 'Erro', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="bg-black border-white/10 text-white max-w-md">
+        <DialogHeader>
+          <DialogTitle className="font-manrope">Mudar plano &mdash; {seller.name}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <Label>Plano</Label>
+            <Select value={plan} onValueChange={setPlan}>
+              <SelectTrigger className="bg-white/5 border-white/10 text-white"><SelectValue /></SelectTrigger>
+              <SelectContent className="bg-black border-white/10 text-white">
+                <SelectItem value="TRIAL">Trial (gratis)</SelectItem>
+                <SelectItem value="STARTER">Starter</SelectItem>
+                <SelectItem value="PRO">Pro</SelectItem>
+                <SelectItem value="BUSINESS">Business</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label>Validade</Label>
+            <Select value={String(days)} onValueChange={(v) => setDays(Number(v))}>
+              <SelectTrigger className="bg-white/5 border-white/10 text-white"><SelectValue /></SelectTrigger>
+              <SelectContent className="bg-black border-white/10 text-white">
+                {PLAN_DURATIONS.map((d) => (
+                  <SelectItem key={d.value} value={String(d.value)}>{d.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <p className="text-xs text-zinc-500">
+            {plan === 'TRIAL'
+              ? 'O Trial volta ao estado TRIALING e o produtor nao consegue publicar mais de 10 produtos.'
+              : 'O produtor recebe uma notificacao e a assinatura fica activa imediatamente.'}
+          </p>
+          <Button className="w-full bg-[#ef233c] hover:bg-red-700 text-white" disabled={saving} onClick={() => void apply()}>
+            {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Gem className="w-4 h-4 mr-2" />}
+            Aplicar plano
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function SellersSection() {
   const { toast } = useToast()
   const { data, loading, load } = useOverview()
+  const [planTarget, setPlanTarget] = useState<AdminOverview['sellers'][number] | null>(null)
 
   async function activate(userId: string) {
     try {
@@ -244,676 +320,40 @@ function SellersSection() {
               <div className="flex items-center gap-2">
                 {s.subscription && (
                   <span className="text-xs text-zinc-500">
-                    {planLabel(s.subscription.plan)} &middot; ate {fmtDate(s.subscription.expiresAt)}
+                    {planLabel(s.subscription.plan)} &middot; {s.subscription.expiresAt && new Date(s.subscription.expiresAt).getTime() - Date.now() > 300 * 24 * 3600 * 1000 ? 'ilimitado' : `ate ${fmtDate(s.subscription.expiresAt)}`}
                   </span>
                 )}
                 <StatusBadge status={s.subscription?.status ?? 'EXPIRED'} />
                 <Button
                   variant="outline"
                   size="sm"
+                  className="border-[#ef233c]/40 bg-[#ef233c]/10 text-red-200 hover:bg-[#ef233c]/20 text-xs"
+                  onClick={() => setPlanTarget(s)}
+                >
+                  <Gem className="w-3 h-3 mr-1" /> Mudar plano
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
                   className="border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 text-xs"
                   onClick={() => void activate(s.id)}
                 >
-                  <RefreshCw className="w-3 h-3 mr-1" /> Activar 30 dias
+                  <RefreshCw className="w-3 h-3 mr-1" /> +30 dias
                 </Button>
               </div>
             </div>
           ))}
         </div>
       )}
-    </div>
-  )
-}
 
-function SubscriptionsSection() {
-  const { toast } = useToast()
-  const { data, loading, load } = useOverview()
-  const [proofView, setProofView] = useState<string | null>(null)
-
-  const pending = (data?.subPayments ?? []).filter((p) => p.status === 'PENDING')
-  const reviewed = (data?.subPayments ?? []).filter((p) => p.status !== 'PENDING')
-
-  async function act(action: 'approveSubPayment' | 'rejectSubPayment', paymentId: string) {
-    try {
-      await apiSend('/api/admin/overview', 'POST', { action, paymentId })
-      toast({
-        title: action === 'approveSubPayment' ? 'Pagamento aprovado e assinatura activada por 30 dias' : 'Pagamento recusado',
-      })
-      load()
-    } catch (e) {
-      toast({ title: 'Erro', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
-    }
-  }
-
-  return (
-    <div className="space-y-5">
-      <div>
-        <h2 className="text-2xl font-bold font-manrope text-white">Assinaturas dos vendedores</h2>
-        <p className="text-sm text-zinc-500">
-          Comprovativos por aprovar: {pending.length} &middot; Assinaturas activas: {data?.stats.activeSubs ?? 0} &middot; Expiradas/suspensas: {data?.stats.expiredSubs ?? 0}
-        </p>
-      </div>
-
-      <div className="rounded-xl border border-white/10 bg-white/[0.02]">
-        <div className="p-4 border-b border-white/5">
-          <h3 className="font-semibold font-manrope text-white">Comprovativos em revisao</h3>
-        </div>
-        {loading ? (
-          <p className="text-sm text-zinc-500 p-6">A carregar...</p>
-        ) : pending.length === 0 ? (
-          <p className="text-sm text-zinc-500 p-6">Nenhum pagamento de assinatura pendente.</p>
-        ) : (
-          pending.map((p) => (
-            <div key={p.id} className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 border-b border-white/5 last:border-0">
-              <div className="flex-1 min-w-0">
-                <p className="text-sm text-white font-medium">
-                  {p.userName} <span className="text-zinc-500">({p.userEmail})</span>
-                </p>
-                <p className="text-xs text-zinc-500">
-                  {planLabel(p.plan)} &middot; {kz(p.amountKz)} &middot; {providerLabel(p.provider)} &middot; Ent. {p.entity} / Ref. {p.reference}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                {p.proofUrl ? (
-                  <Button variant="outline" size="sm" className="border-white/10 bg-white/5 text-zinc-300" onClick={() => setProofView(p.proofUrl)}>
-                    Ver comprovativo
-                  </Button>
-                ) : (
-                  <span className="text-xs text-zinc-600">Sem comprovativo</span>
-                )}
-                <Button size="sm" className="bg-[#ef233c] hover:bg-red-700 text-white" onClick={() => void act('approveSubPayment', p.id)}>
-                  <Check className="w-3 h-3 mr-1" /> Aprovar
-                </Button>
-                <Button size="sm" variant="outline" className="border-white/15 bg-white/5 text-zinc-300" onClick={() => void act('rejectSubPayment', p.id)}>
-                  <X className="w-3 h-3 mr-1" /> Recusar
-                </Button>
-              </div>
-            </div>
-          ))
-        )}
-      </div>
-
-      <div className="rounded-xl border border-white/10 bg-white/[0.02]">
-        <div className="p-4 border-b border-white/5">
-          <h3 className="font-semibold font-manrope text-white">Pagamentos das assinaturas (historico)</h3>
-        </div>
-        <div className="max-h-72 overflow-y-auto thin-scroll">
-          {reviewed.map((p) => (
-            <div key={p.id} className="flex items-center gap-3 p-3 border-b border-white/5 last:border-0 text-sm">
-              <span className="text-zinc-300 flex-1 truncate">{p.userName} &middot; {planLabel(p.plan)} &middot; {kz(p.amountKz)}</span>
-              <span className="text-xs text-zinc-600 hidden sm:block">{fmtDate(p.createdAt)}</span>
-              <StatusBadge status={p.status} />
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <Dialog open={Boolean(proofView)} onOpenChange={(v) => !v && setProofView(null)}>
-        <DialogContent className="bg-black border-white/10 text-white max-w-xl">
-          <DialogHeader>
-            <DialogTitle className="font-manrope">Comprovativo de assinatura</DialogTitle>
-          </DialogHeader>
-          {proofView?.startsWith('data:image') ? (
-            <img src={proofView} alt="Comprovativo" className="max-h-[60vh] rounded-lg border border-white/10" />
-          ) : (
-            <a href={proofView ?? '#'} target="_blank" rel="noopener noreferrer" className="text-[#ef233c] underline underline-offset-4">
-              Abrir comprovativo (PDF)
-            </a>
-          )}
-        </DialogContent>
-      </Dialog>
-    </div>
-  )
-}
-
-function AdminOrdersSection() {
-  const { toast } = useToast()
-  const [orders, setOrders] = useState<OrderRow[]>([])
-  const [loading, setLoading] = useState(true)
-  const [status, setStatus] = useState('all')
-  const [q, setQ] = useState('')
-  const [detail, setDetail] = useState<OrderFull | null>(null)
-  const [rejectReason, setRejectReason] = useState('')
-  const [acting, setActing] = useState(false)
-
-  async function load() {
-    setLoading(true)
-    try {
-      const params = new URLSearchParams({ scope: 'all' })
-      if (status !== 'all') params.set('status', status)
-      if (q.trim()) params.set('q', q.trim())
-      const data = await apiGet<{ orders: OrderRow[] }>(`/api/orders?${params.toString()}`)
-      setOrders(data.orders)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    void load()
-  }, [status])
-
-  async function openDetail(id: string) {
-    try {
-      const data = await apiGet<{ order: OrderFull }>(`/api/orders/${id}`)
-      setDetail(data.order)
-      setRejectReason('')
-    } catch {
-      toast({ title: 'Erro ao abrir encomenda', variant: 'destructive' })
-    }
-  }
-
-  async function act(action: 'approve' | 'reject') {
-    if (!detail) return
-    setActing(true)
-    try {
-      await apiSend(`/api/orders/${detail.id}`, 'PATCH', { action, reason: rejectReason })
-      toast({
-        title: action === 'approve' ? 'Encomenda aprovada' : 'Encomenda recusada',
-        description: action === 'approve' ? 'Webhooks, Meta CAPI e UTMify disparados para o vendedor.' : undefined,
-      })
-      setDetail(null)
-      await load()
-    } catch (e) {
-      toast({ title: 'Erro', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
-    } finally {
-      setActing(false)
-    }
-  }
-
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-bold font-manrope text-white">Encomendas (todas as lojas)</h2>
-          <p className="text-sm text-zinc-500">
-            {orders.length} encomendas &middot; GMV aprovado: {kz(orders.filter((o) => o.status === 'APPROVED').reduce((a, o) => a + o.totalKz, 0))}
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-          onClick={() =>
-            downloadCsv(
-              'rivo-admin-encomendas.csv',
-              orders.map((o) => ({
-                Numero: o.number,
-                Vendedor: o.sellerName,
-                Produto: o.productTitle,
-                Comprador: o.buyerName,
-                Email: o.buyerEmail,
-                Valor: o.totalKz,
-                Estado: statusLabel(o.status),
-                Metodo: providerLabel(o.provider),
-                Data: fmtDateTime(o.createdAt),
-              })),
-            )
-          }
-        >
-          Exportar CSV
-        </Button>
-      </div>
-
-      <div className="flex flex-col sm:flex-row gap-3">
-        <Input
-          className="bg-white/5 border-white/10 flex-1"
-          placeholder="Pesquisar por numero, cliente, email, produto ou vendedor"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && load()}
+      {planTarget && (
+        <PlanDialog
+          seller={planTarget}
+          onClose={() => {
+            setPlanTarget(null)
+            load()
+          }}
         />
-        <Select value={status} onValueChange={setStatus}>
-          <SelectTrigger className="w-full sm:w-48 bg-white/5 border-white/10 text-white"><SelectValue /></SelectTrigger>
-          <SelectContent className="bg-black border-white/10 text-white">
-            <SelectItem value="all">Todos os estados</SelectItem>
-            <SelectItem value="PENDING">Aguarda pagamento</SelectItem>
-            <SelectItem value="PROOF_SENT">Comprovativo em analise</SelectItem>
-            <SelectItem value="APPROVED">Aprovadas</SelectItem>
-            <SelectItem value="REJECTED">Nao confirmadas</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-
-      {loading ? (
-        <p className="text-sm text-zinc-500">A carregar encomendas...</p>
-      ) : orders.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/15 p-12 text-center">
-          <ShoppingCart className="w-10 h-10 text-zinc-700 mx-auto mb-3" />
-          <p className="text-zinc-400">Nenhuma encomenda encontrada com estes filtros.</p>
-        </div>
-      ) : (
-        <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[36rem] overflow-y-auto thin-scroll">
-          {orders.map((o) => (
-            <button
-              key={o.id}
-              onClick={() => void openDetail(o.id)}
-              className="w-full flex flex-col md:flex-row md:items-center gap-2 md:gap-3 p-4 border-b border-white/5 last:border-0 text-left hover:bg-white/[0.03] transition-colors"
-            >
-              <span className="text-xs text-zinc-600 font-mono w-14">#{o.number}</span>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm text-white font-medium truncate">
-                  {o.productTitle} <span className="text-zinc-600">&middot; {o.sellerName}</span>
-                </p>
-                <p className="text-xs text-zinc-500 truncate">{o.buyerName} &middot; {o.buyerEmail}</p>
-              </div>
-              <span className="text-sm text-white font-semibold font-manrope whitespace-nowrap">{kz(o.totalKz)}</span>
-              {o.aiVerdict ? <AiVerdictBadge verdict={o.aiVerdict} /> : null}
-              <StatusBadge status={o.status} />
-              <span className="text-xs text-zinc-600 whitespace-nowrap hidden lg:block">{fmtDate(o.createdAt)}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      <Dialog open={Boolean(detail)} onOpenChange={(v) => !v && setDetail(null)}>
-        <DialogContent className="bg-black border-white/10 text-white max-w-xl max-h-[88vh] overflow-y-auto thin-scroll">
-          {detail && (
-            <>
-              <DialogHeader>
-                <DialogTitle className="font-manrope flex items-center gap-3">
-                  Encomenda #{detail.number} <StatusBadge status={detail.status} />
-                </DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 text-sm">
-                <div className="grid grid-cols-2 gap-3 text-zinc-300">
-                  <div><p className="text-zinc-600 text-xs">Produto</p>{detail.productTitle ?? ''}</div>
-                  <div><p className="text-zinc-600 text-xs">Vendedor</p>{detail.sellerName ?? '-'}</div>
-                  <div><p className="text-zinc-600 text-xs">Total</p><span className="font-bold text-white font-manrope">{kz(detail.totalKz)}</span></div>
-                  <div><p className="text-zinc-600 text-xs">Comprador</p>{detail.buyerName} {detail.buyerEmail ? `(${detail.buyerEmail})` : ''}</div>
-                  <div><p className="text-zinc-600 text-xs">Metodo</p>{providerLabel(detail.provider)}</div>
-                  <div><p className="text-zinc-600 text-xs">Pagamento</p>Ent. {detail.entity} / Ref. {detail.reference}</div>
-                </div>
-
-                {detail.proofUrl && detail.proofUrl.startsWith('data:image') && (
-                  <AiAnalysisPanel order={detail} onChanged={() => void openDetail(detail.id)} />
-                )}
-
-                {detail.proofUrl && (
-                  <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
-                    <p className="text-xs uppercase tracking-widest text-zinc-500 mb-2 font-manrope">
-                      Comprovativo {detail.proofName ? `(${detail.proofName})` : ''}
-                    </p>
-                    {detail.proofUrl.startsWith('data:image') ? (
-                      <img src={detail.proofUrl} alt="Comprovativo de pagamento" className="max-h-72 rounded-lg border border-white/10" />
-                    ) : (
-                      <a href={detail.proofUrl} target="_blank" rel="noopener noreferrer" className="text-[#ef233c] underline underline-offset-4 text-sm">
-                        Abrir comprovativo (PDF)
-                      </a>
-                    )}
-                  </div>
-                )}
-
-                {detail.rejectReason && (
-                  <div className="rounded-lg border border-red-900 bg-red-950/40 p-3 text-red-200 text-xs">
-                    Motivo da recusa: {detail.rejectReason}
-                  </div>
-                )}
-
-                {(detail.status === 'PROOF_SENT' || detail.status === 'PENDING' || detail.status === 'REJECTED') && (
-                  <div className="space-y-2 pt-2 border-t border-white/10">
-                    <Input
-                      className="bg-white/5 border-white/10"
-                      placeholder="Motivo (apenas ao recusar)"
-                      value={rejectReason}
-                      onChange={(e) => setRejectReason(e.target.value)}
-                    />
-                    <div className="flex gap-2">
-                      <Button className="flex-1 bg-[#ef233c] hover:bg-red-700 text-white" disabled={acting} onClick={() => void act('approve')}>
-                        <Check className="w-4 h-4 mr-1" /> Aprovar
-                      </Button>
-                      <Button className="flex-1 border border-white/15 bg-white/5 hover:bg-white/10 text-zinc-300" disabled={acting} onClick={() => void act('reject')}>
-                        <X className="w-4 h-4 mr-1" /> Recusar
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
-    </div>
-  )
-}
-
-/* ================= Produtos (todas as lojas) ================= */
-
-function AdminProductsSection() {
-  const { toast } = useToast()
-  const [products, setProducts] = useState<AdminProduct[]>([])
-  const [loading, setLoading] = useState(true)
-  const [q, setQ] = useState('')
-
-  async function load() {
-    setLoading(true)
-    try {
-      const data = await apiGet<{ products: AdminProduct[] }>('/api/admin/products')
-      setProducts(data.products)
-    } catch (e) {
-      toast({ title: 'Erro ao carregar produtos', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    void load()
-  }, [])
-
-  async function toggleActive(p: AdminProduct) {
-    await apiSend(`/api/products/${p.id}`, 'PATCH', { active: !p.active })
-    await load()
-  }
-
-  async function remove(p: AdminProduct) {
-    await apiSend(`/api/products/${p.id}`, 'DELETE')
-    toast({ title: 'Produto removido' })
-    await load()
-  }
-
-  const filtered = q.trim()
-    ? products.filter((p) =>
-        `${p.title} ${p.sellerName} ${p.sellerEmail} ${p.category}`.toLowerCase().includes(q.trim().toLowerCase()),
-      )
-    : products
-
-  return (
-    <div className="space-y-5">
-      <div>
-        <h2 className="text-2xl font-bold font-manrope text-white">Produtos (todas as lojas)</h2>
-        <p className="text-sm text-zinc-500">{products.length} produtos publicados na plataforma.</p>
-      </div>
-
-      <Input
-        className="bg-white/5 border-white/10 max-w-md"
-        placeholder="Pesquisar por produto ou vendedor"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-      />
-
-      {loading ? (
-        <p className="text-sm text-zinc-500">A carregar produtos...</p>
-      ) : filtered.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/15 p-12 text-center">
-          <Package className="w-10 h-10 text-zinc-700 mx-auto mb-3" />
-          <p className="text-zinc-400">Nenhum produto encontrado.</p>
-        </div>
-      ) : (
-        <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[36rem] overflow-y-auto thin-scroll">
-          {filtered.map((p) => (
-            <div key={p.id} className="flex flex-col md:flex-row md:items-center gap-3 p-4 border-b border-white/5 last:border-0">
-              {p.coverUrl?.startsWith('data:image') ? (
-                <img src={p.coverUrl} alt={`Capa de ${p.title}`} className="w-12 h-12 rounded-lg object-cover border border-white/10" />
-              ) : (
-                <div className="w-12 h-12 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center">
-                  <Package className="w-5 h-5 text-zinc-600" />
-                </div>
-              )}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="font-semibold text-white font-manrope truncate">{p.title}</p>
-                  <Badge variant="outline" className="border-white/15 text-zinc-400 text-[10px]">{p.category}</Badge>
-                  {p.active ? (
-                    <Badge className="bg-[#ef233c]/15 text-red-200 border border-[#ef233c]/40 text-[10px]">Activo</Badge>
-                  ) : (
-                    <Badge variant="outline" className="border-white/15 text-zinc-500 text-[10px]">Inactivo</Badge>
-                  )}
-                </div>
-                <p className="text-xs text-zinc-500 mt-0.5 truncate">
-                  {p.sellerName} ({p.sellerEmail}) &middot; {kz(p.promoPriceKz ?? p.priceKz)} &middot; {p._count?.orders ?? 0} encomendas
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <Switch checked={p.active} onCheckedChange={() => void toggleActive(p)} aria-label="Activar produto" />
-                <Button variant="ghost" size="icon" className="text-zinc-500 hover:text-red-400" onClick={() => void remove(p)} aria-label="Remover produto">
-                  <Trash2 className="w-4 h-4" />
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function ReportsSection() {
-  const { data, loading } = useOverview()
-  const revenueData = (data?.reports.revenueByPlan ?? []).map((r) => ({ plano: planLabel(r.plan), receita: r.kz, vendas: r.count }))
-  const ordersData = (data?.reports.ordersByDay ?? []).map((o) => ({ dia: o.date.slice(5), encomendas: o.count }))
-
-  return (
-    <div className="space-y-5">
-      <div>
-        <h2 className="text-2xl font-bold font-manrope text-white">Relatorios</h2>
-        <p className="text-sm text-zinc-500">Receita dos planos RIVO, activacoes e volume de encomendas.</p>
-      </div>
-
-      {loading ? (
-        <p className="text-sm text-zinc-500">A calcular relatorios...</p>
-      ) : (
-        <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              { label: 'Receita dos planos', value: kz(data?.stats.planRevenueKz ?? 0), hint: 'Soma de todos os pagamentos de planos aprovados' },
-              { label: 'Conversao para plano pago', value: String(data?.stats.convertedUsers ?? 0), hint: 'Vendedores com pagamento aprovado' },
-              { label: 'Activacoes de assinaturas', value: String(data?.stats.activeSubs ?? 0), hint: 'Assinaturas pagas dentro da validade' },
-              { label: 'GMV aprovado', value: kz(data?.stats.gmvKz ?? 0), hint: `${data?.stats.ordersApproved ?? 0} de ${data?.stats.ordersCount ?? 0} encomendas` },
-            ].map((c) => (
-              <div key={c.label} className="rounded-xl border border-white/10 bg-white/[0.02] p-5">
-                <p className="text-xs uppercase tracking-widest text-zinc-500 font-manrope mb-2">{c.label}</p>
-                <p className="text-2xl font-bold font-manrope text-white">{c.value}</p>
-                <p className="text-xs text-zinc-600 mt-1">{c.hint}</p>
-              </div>
-            ))}
-          </div>
-
-          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6">
-            <h3 className="font-semibold font-manrope text-white mb-4">Receita por plano</h3>
-            <div className="h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={revenueData}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
-                  <XAxis dataKey="plano" tick={{ fill: '#71717a', fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: '#71717a', fontSize: 11 }} axisLine={false} tickLine={false} width={50} />
-                  <ChartTooltip contentStyle={{ background: '#000', border: '1px solid rgba(239,35,60,0.4)', borderRadius: 12, color: '#fff' }} />
-                  <Bar dataKey="receita" fill="#ef233c" radius={[6, 6, 0, 0]} name="Kz" />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6">
-            <h3 className="font-semibold font-manrope text-white mb-4">Encomendas (14 dias)</h3>
-            <div className="h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={ordersData}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
-                  <XAxis dataKey="dia" tick={{ fill: '#71717a', fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: '#71717a', fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} width={30} />
-                  <ChartTooltip contentStyle={{ background: '#000', border: '1px solid rgba(239,35,60,0.4)', borderRadius: 12, color: '#fff' }} />
-                  <Bar dataKey="encomendas" fill="#ffffff" radius={[6, 6, 0, 0]} name="Encomendas" />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  )
-}
-
-function WebhookDeliveriesList() {
-  const [deliveries, setDeliveries] = useState<WebhookDeliveryRow[]>([])
-  useEffect(() => {
-    apiGet<{ deliveries: WebhookDeliveryRow[] }>('/api/webhooks')
-      .then((d) => setDeliveries(d.deliveries ?? []))
-      .catch(() => {})
-  }, [])
-  if (deliveries.length === 0) return null
-  return (
-    <div className="rounded-xl border border-white/10 bg-white/[0.02]">
-      <div className="p-4 border-b border-white/5 flex items-center justify-between">
-        <h3 className="font-semibold font-manrope text-white">Ultimas entregas (disparos reais)</h3>
-        <Sparkles className="w-4 h-4 text-[#ef233c]" />
-      </div>
-      <div className="max-h-72 overflow-y-auto thin-scroll">
-        {deliveries.map((d) => (
-          <div key={d.id} className="flex items-center gap-3 p-3 border-b border-white/5 last:border-0 text-xs">
-            <span
-              className={`inline-flex px-2 py-0.5 rounded-full border font-semibold whitespace-nowrap ${
-                d.status === 'SUCCESS'
-                  ? 'bg-green-500/15 text-green-300 border-green-500/40'
-                  : 'bg-red-950/50 text-red-300 border-red-900'
-              }`}
-            >
-              {d.status === 'SUCCESS' ? `OK ${d.statusCode ?? ''}` : `FALHOU ${d.statusCode ?? ''}`}
-            </span>
-            <Badge variant="outline" className="border-white/15 text-zinc-400 text-[10px] w-fit shrink-0">{d.event}</Badge>
-            <span className="text-zinc-400 truncate flex-1 font-mono">{d.webhook?.url ?? ''}</span>
-            {d.error && <span className="text-red-400 truncate max-w-40 hidden md:block" title={d.error}>{d.error}</span>}
-            <span className="text-zinc-600 whitespace-nowrap">{fmtDateTime(d.createdAt)}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function WebhooksSection() {
-  const { toast } = useToast()
-  const { data, loading, load } = useOverview()
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [form, setForm] = useState({ plan: 'STARTER', url: '', secret: '', events: 'order.approved,subscription.approved' })
-
-  async function create() {
-    try {
-      await apiSend('/api/webhooks', 'POST', form)
-      toast({ title: 'Webhook criado', description: `Cada plano tem o seu proprio endpoint.` })
-      setDialogOpen(false)
-      load()
-    } catch (e) {
-      toast({ title: 'Erro', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
-    }
-  }
-
-  async function test(id: string) {
-    await apiSend('/api/admin/overview', 'POST', { action: 'testWebhook', webhookId: id })
-    toast({ title: 'Webhook testado', description: 'O teste envia um evento tecnico e nao altera pagamentos nem assinaturas.' })
-    load()
-  }
-
-  async function toggleActive(id: string, active: boolean) {
-    await apiSend('/api/webhooks', 'PATCH', { id, active })
-    load()
-  }
-
-  async function remove(id: string) {
-    await apiSend(`/api/webhooks?id=${id}`, 'DELETE')
-    toast({ title: 'Webhook removido' })
-    load()
-  }
-
-  return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-bold font-manrope text-white">Webhooks</h2>
-          <p className="text-sm text-zinc-500">Configura e testa os webhooks dos planos Starter, Pro e Business da RIVO. Cada plano tem o seu proprio endpoint.</p>
-        </div>
-        <Button className="bg-[#ef233c] hover:bg-red-700 text-white" onClick={() => setDialogOpen(true)}>
-          Novo webhook
-        </Button>
-      </div>
-
-      {loading ? (
-        <p className="text-sm text-zinc-500">A carregar webhooks...</p>
-      ) : (data?.webhooks ?? []).length === 0 ? (
-        <p className="text-sm text-zinc-500 rounded-xl border border-dashed border-white/15 p-10 text-center">Nenhum webhook configurado.</p>
-      ) : (
-        <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[30rem] overflow-y-auto thin-scroll">
-          {data?.webhooks.map((w) => (
-            <div key={w.id} className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 border-b border-white/5 last:border-0">
-              <Badge variant="outline" className="border-[#ef233c]/40 text-red-200 text-[10px] w-fit">{w.plan}</Badge>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm text-white truncate font-mono text-xs">{w.url}</p>
-                <p className="text-xs text-zinc-600 truncate">{w.events}</p>
-              </div>
-              <Switch checked={w.active} onCheckedChange={(v) => void toggleActive(w.id, v)} aria-label="Activar webhook" />
-              <Button variant="outline" size="sm" className="border-white/10 bg-white/5 text-zinc-300 text-xs" onClick={() => void test(w.id)}>
-                <Zap className="w-3 h-3 mr-1" /> Testar
-              </Button>
-              <Button variant="ghost" size="icon" className="text-zinc-500 hover:text-red-400" onClick={() => void remove(w.id)} aria-label="Remover webhook">
-                <Trash2 className="w-4 h-4" />
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <WebhookDeliveriesList />
-
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="bg-black border-white/10 text-white max-w-md">
-          <DialogHeader>
-            <DialogTitle className="font-manrope">Novo webhook</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <Label>Plano</Label>
-              <Select value={form.plan} onValueChange={(v) => setForm({ ...form, plan: v })}>
-                <SelectTrigger className="bg-white/5 border-white/10 text-white"><SelectValue /></SelectTrigger>
-                <SelectContent className="bg-black border-white/10 text-white">
-                  {PLANS.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Endpoint (HTTPS)</Label>
-              <Input className="bg-white/5 border-white/10" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://teusistema.com/webhooks/rivo" />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Segredo (opcional)</Label>
-              <Input className="bg-white/5 border-white/10" value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Eventos</Label>
-              <Input className="bg-white/5 border-white/10" value={form.events} onChange={(e) => setForm({ ...form, events: e.target.value })} />
-            </div>
-            <Button className="w-full bg-[#ef233c] hover:bg-red-700 text-white" onClick={create}>Criar webhook</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </div>
-  )
-}
-
-function AuditSection() {
-  const { data, loading } = useOverview()
-  return (
-    <div className="space-y-5">
-      <div>
-        <h2 className="text-2xl font-bold font-manrope text-white">Auditoria</h2>
-        <p className="text-sm text-zinc-500">Registo de accoes administrativas e tecnicas.</p>
-      </div>
-      {loading ? (
-        <p className="text-sm text-zinc-500">A carregar registos...</p>
-      ) : (
-        <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[36rem] overflow-y-auto thin-scroll">
-          {(data?.audits ?? []).map((a) => (
-            <div key={a.id} className="flex items-center gap-3 p-3 border-b border-white/5 last:border-0 text-sm">
-              <Badge variant="outline" className="border-white/15 text-zinc-400 text-[10px] w-fit shrink-0">{a.action}</Badge>
-              <span className="text-zinc-400 flex-1 truncate">
-                {a.actorName}
-                {a.meta ? ` — ${a.meta}` : ''}
-              </span>
-              <span className="text-xs text-zinc-600 whitespace-nowrap">{fmtDateTime(a.createdAt)}</span>
-            </div>
-          ))}
-        </div>
       )}
     </div>
   )
