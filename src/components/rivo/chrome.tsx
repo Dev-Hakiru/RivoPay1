@@ -80,8 +80,8 @@ export function AppFooter() {
 
 export function LandingFooter() {
   return (
-    <footer className="relative z-[60] mt-auto bg-black border-t border-zinc-900 pt-16 pb-8 overflow-hidden">
-      <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 md:grid-cols-4 gap-10 mb-16 relative z-10">
+    <footer className="relative z-[60] mt-auto bg-black border-t border-zinc-900 pt-12 pb-6 overflow-hidden">
+      <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 md:grid-cols-4 gap-10 mb-8 relative z-10">
         <div className="md:col-span-2">
           <div className="mb-4">
             <Logo size="lg" />
@@ -109,10 +109,19 @@ export function LandingFooter() {
           </ul>
         </div>
       </div>
-      <div className="flex justify-center items-center py-6 opacity-20 pointer-events-none select-none" aria-hidden="true">
-        <h1 className="text-[15vw] leading-none font-bold font-manrope tracking-tighter text-stroke">RIVO</h1>
+      {/* Watermark fully rendered with a soft fade — never clipped mid-glyph. */}
+      <div className="relative overflow-hidden pointer-events-none select-none" aria-hidden="true">
+        <div
+          className="text-center text-[clamp(72px,11vw,160px)] leading-[0.95] font-bold font-manrope tracking-tighter text-stroke opacity-30"
+          style={{
+            maskImage: 'linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.55) 60%, transparent 100%)',
+            WebkitMaskImage: 'linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.55) 60%, transparent 100%)',
+          }}
+        >
+          RIVO
+        </div>
       </div>
-      <div className="max-w-7xl mx-auto px-6 border-t border-zinc-900 pt-6 flex flex-col md:flex-row items-center justify-between text-zinc-600 text-[10px] uppercase tracking-widest gap-3">
+      <div className="max-w-7xl mx-auto px-6 border-t border-zinc-900 pt-6 mt-2 flex flex-col md:flex-row items-center justify-between text-zinc-600 text-[10px] uppercase tracking-widest gap-3 relative z-10">
         <p>&copy; {new Date().getFullYear()} RIVO. Checkout processado pela RIVO.</p>
         <div className="flex gap-6">
           <span>Twitter</span>
