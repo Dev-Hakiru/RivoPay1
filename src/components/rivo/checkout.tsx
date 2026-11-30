@@ -586,7 +586,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                             <span className="text-sm font-semibold text-white font-manrope">{b.title}</span>
                             <span className="text-sm font-bold text-[#ef233c]">{kz(b.priceKz)}</span>
                           </div>
-                          {b.description && <p className="text-xs text-zinc-400 mt-0.5">{b.description}</p>
+                          {b.description && <p className="text-xs text-zinc-400 mt-0.5">{b.description}</p>}
                         </div>
                       </label>
                     ))}
