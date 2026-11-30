@@ -55,3 +55,4 @@ server.log
 
 # database (runtime data)
 /db/
+/uploads/

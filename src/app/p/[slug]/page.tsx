@@ -4,7 +4,6 @@
 // Shares the same CheckoutView as /?p=<id> (kept as a legacy fallback).
 import dynamic from 'next/dynamic'
 import { useParams, useRouter } from 'next/navigation'
-import { GradientBlur } from '@/components/rivo/chrome'
 
 function BootSplash() {
   return (
@@ -22,10 +21,5 @@ export default function PublicCheckoutPage() {
   const params = useParams<{ slug: string }>()
   const router = useRouter()
   const slug = typeof params?.slug === 'string' ? params.slug : ''
-  return (
-    <>
-      <GradientBlur />
-      <CheckoutView productId={slug} onHome={() => router.push('/')} />
-    </>
-  )
+  return <CheckoutView productId={slug} onHome={() => router.push('/')} />
 }

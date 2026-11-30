@@ -37,7 +37,8 @@ export async function POST(_req: Request, { params }: Ctx) {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       console.error('[rivo:ai]', 'Manual proof analysis failed:', message)
-      return jsonError('A analise por IA falhou neste momento. Tenta novamente em segundos.', 502)
+      // 503 (service unavailable) — never 502, which reads as a broken gateway to the user.
+      return jsonError('A analise por IA falhou neste momento. Tenta novamente em segundos.', 503)
     }
   } catch (err) {
     return handleRouteError(err)

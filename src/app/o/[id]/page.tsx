@@ -4,7 +4,6 @@
 // Shares the same OrderStatusView as /?o=<id> (kept as a legacy fallback).
 import dynamic from 'next/dynamic'
 import { useParams, useRouter } from 'next/navigation'
-import { GradientBlur } from '@/components/rivo/chrome'
 
 function BootSplash() {
   return (
@@ -22,10 +21,5 @@ export default function PublicOrderPage() {
   const params = useParams<{ id: string }>()
   const router = useRouter()
   const id = typeof params?.id === 'string' ? params.id : ''
-  return (
-    <>
-      <GradientBlur />
-      <OrderStatusView orderId={id} onHome={() => router.push('/')} />
-    </>
-  )
+  return <OrderStatusView orderId={id} onHome={() => router.push('/')} />
 }

@@ -32,12 +32,21 @@ export async function GET(_req: Request, { params }: Ctx) {
       })
     }
 
+    // Disk-stored delivery files are private: append the approved order id so
+    // /api/files/<name> can authorise this buyer's download.
+    let fileUrl: string | null = null
+    if (hasFile && order.product.fileUrl) {
+      fileUrl = order.product.fileUrl.startsWith('/api/files/')
+        ? `${order.product.fileUrl}?order=${order.id}`
+        : order.product.fileUrl
+    }
+
     return Response.json({
       ok: true,
       delivery: {
         productTitle: order.product.title,
         fileName: order.product.fileName,
-        fileUrl: hasFile ? order.product.fileUrl : null,
+        fileUrl,
         deliveryLink: hasLink ? order.product.deliveryLink : null,
       },
     })
