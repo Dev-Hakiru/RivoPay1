@@ -1,7 +1,7 @@
 import { db } from '@/lib/db'
 import { requireUser, handleRouteError, jsonError } from '@/lib/session'
 
-const VALID_PROVIDERS = ['PAYPAY', 'EKWANZA', 'MULTICAIXA', 'META_PIXEL', 'UTMIFY']
+const VALID_PROVIDERS = ['PAYPAY', 'EKWANZA', 'META_PIXEL', 'UTMIFY']
 
 export async function GET(req: Request) {
   try {
@@ -80,7 +80,7 @@ export async function PUT(req: Request) {
 }
 
 export async function POST(req: Request) {
-  // Test connection: records an audit entry and reports which providers have data.
+  // Test connection: reports which providers have data.
   try {
     const user = await requireUser()
     const body = (await req.json()) as { provider?: string }
@@ -94,7 +94,6 @@ export async function POST(req: Request) {
       ((provider === 'META_PIXEL' && intg.pixelId) ||
         (provider === 'PAYPAY' && intg.entity) ||
         (provider === 'EKWANZA' && intg.entity) ||
-        (provider === 'MULTICAIXA' && intg.accountName) ||
         (provider === 'UTMIFY' && intg.accessToken))
     return Response.json({ ok: true, connected: Boolean(filled) })
   } catch (err) {

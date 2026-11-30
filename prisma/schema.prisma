@@ -55,6 +55,8 @@ model Product {
   deliveryLink     String? // external HTTPS delivery link
   checkoutHeadline String? // custom headline shown on the checkout page
   checkoutSubtext  String? // custom subtext shown under the headline
+  paypayReference  String? // producer-defined PayPay reference (manual, per product)
+  ekwanzaReference String? // producer-defined E-Kwanza reference (manual, per product)
   countdownEnabled Boolean     @default(true)
   countdownMinutes Int         @default(15)
   showBumps        Boolean     @default(true)
@@ -93,7 +95,7 @@ model Order {
   discountKz    Int       @default(0)
   totalKz       Int       @default(0)
   status        String    @default("PENDING") // PENDING | PROOF_SENT | APPROVED | REJECTED
-  provider      String    @default("PAYPAY") // PAYPAY | EKWANZA | MULTICAIXA
+  provider      String    @default("PAYPAY") // PAYPAY | EKWANZA (MULTICAIXA kept only for legacy rows)
   entity        String
   reference     String
   proofName     String?
@@ -143,7 +145,7 @@ model Integration {
   id          String   @id @default(cuid())
   userId      String
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  provider    String // PAYPAY | EKWANZA | MULTICAIXA | META_PIXEL | UTMIFY
+  provider    String // PAYPAY | EKWANZA (legacy) | META_PIXEL | UTMIFY
   accountName String?
   entity      String?
   reference   String?

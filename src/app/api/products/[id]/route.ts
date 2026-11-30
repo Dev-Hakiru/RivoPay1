@@ -5,6 +5,7 @@ type Ctx = { params: Promise<{ id: string }> }
 
 // Public: checkout page fetches product + bumps + seller info.
 // Accepts both the raw id and the pretty slug (?p=<slug>).
+// The account holder name never leaves the server: no owner name is exposed here.
 export async function GET(_req: Request, { params }: Ctx) {
   try {
     const { id } = await params
@@ -39,10 +40,6 @@ export async function GET(_req: Request, { params }: Ctx) {
       where: { userId: product.sellerId, provider: 'UTMIFY', active: true },
       select: { accessToken: true },
     })
-    const paypay = await db.integration.findFirst({
-      where: { userId: product.sellerId, provider: 'PAYPAY', active: true },
-      select: { accountName: true, entity: true },
-    })
     return Response.json({
       product: {
         id: product.id,
@@ -62,13 +59,13 @@ export async function GET(_req: Request, { params }: Ctx) {
         showBumps: product.showBumps,
         badgeText: product.badgeText,
         guaranteeText: product.guaranteeText,
+        paypayReference: product.paypayReference,
+        ekwanzaReference: product.ekwanzaReference,
         sellerName: product.seller.name,
       },
       bumps: product.bumps.map((b) => ({ id: b.id, title: b.title, description: b.description, priceKz: b.priceKz })),
       pixelId: pixel?.pixelId ?? null,
       utmifyActive: Boolean(utmify?.accessToken),
-      paypayAccount: paypay?.accountName ?? null,
-      paypayEntity: paypay?.entity ?? null,
     })
   } catch (err) {
     return handleRouteError(err)
@@ -119,6 +116,12 @@ export async function PATCH(req: Request, { params }: Ctx) {
     }
     if (typeof body.checkoutHeadline === 'string') data.checkoutHeadline = body.checkoutHeadline.trim().slice(0, 160) || null
     if (typeof body.checkoutSubtext === 'string') data.checkoutSubtext = body.checkoutSubtext.trim().slice(0, 300) || null
+    if (typeof body.paypayReference === 'string' || body.paypayReference === null) {
+      data.paypayReference = typeof body.paypayReference === 'string' ? body.paypayReference.trim().slice(0, 20) || null : null
+    }
+    if (typeof body.ekwanzaReference === 'string' || body.ekwanzaReference === null) {
+      data.ekwanzaReference = typeof body.ekwanzaReference === 'string' ? body.ekwanzaReference.trim().slice(0, 20) || null : null
+    }
     if (body.countdownEnabled !== undefined) data.countdownEnabled = Boolean(body.countdownEnabled)
     if (body.countdownMinutes !== undefined) {
       const m = Math.round(Number(body.countdownMinutes) || 15)

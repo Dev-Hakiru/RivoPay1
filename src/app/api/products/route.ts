@@ -74,6 +74,10 @@ export async function POST(req: Request) {
       return jsonError('A ligacao de entrega deve ser um URL HTTPS valido.')
     }
 
+    // Payment references are defined manually by the producer per product.
+    const paypayReference = str(body.paypayReference, 20) || null
+    const ekwanzaReference = str(body.ekwanzaReference, 20) || null
+
     const countdownMinutesRaw = Math.round(Number(body.countdownMinutes) || 15)
     const countdownMinutes = Math.min(180, Math.max(3, countdownMinutesRaw || 15))
 
@@ -104,6 +108,8 @@ export async function POST(req: Request) {
         deliveryLink,
         checkoutHeadline: str(body.checkoutHeadline, 160) || null,
         checkoutSubtext: str(body.checkoutSubtext, 300) || null,
+        paypayReference,
+        ekwanzaReference,
         countdownEnabled: body.countdownEnabled === undefined ? true : Boolean(body.countdownEnabled),
         countdownMinutes,
         showBumps: body.showBumps === undefined ? true : Boolean(body.showBumps),

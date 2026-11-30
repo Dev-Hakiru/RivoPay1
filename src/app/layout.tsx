@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   title: "RIVO — Vende mais. Gere tudo num só lugar.",
   description:
     "A plataforma para vender produtos digitais em Angola. Cria produtos, recebe pagamentos por referência e gere as tuas vendas sem comissão por venda.",
-  keywords: ["RIVO", "produtos digitais", "Angola", "PayPay", "E-Kwanza", "Multicaixa Express", "checkout"],
+  keywords: ["RIVO", "produtos digitais", "Angola", "PayPay", "E-Kwanza", "checkout"],
   openGraph: {
     title: "RIVO — Vende mais. Gere tudo num só lugar.",
     description: "Cria produtos, recebe pagamentos por referência e acompanha as tuas vendas. Tudo numa única plataforma.",

@@ -34,6 +34,16 @@ export function genReference(): string {
   return String(Math.floor(100_000_000 + Math.random() * 900_000_000))
 }
 
+// Pretty checkout slug: unambiguous base62, 8 chars (used as ?p=<slug>).
+const SLUG_ALPHABET = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+export function genSlug(): string {
+  const bytes = randomBytes(8)
+  let slug = ''
+  for (const b of bytes) slug += SLUG_ALPHABET[b % SLUG_ALPHABET.length]
+  return slug
+}
+
 export async function createSession(userId: string): Promise<string> {
   const token = genToken()
   const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000)
@@ -115,10 +125,10 @@ export const PLAN_PRICES: Record<string, number> = {
   BUSINESS: 25000,
 }
 
+// Platform-fixed payment entities (single account for all producers).
 export const RIVO_ENTITY: Record<string, string> = {
-  PAYPAY: '00100',
-  EKWANZA: '00100',
-  MULTICAIXA: '0023',
+  PAYPAY: '10116',
+  EKWANZA: '525',
 }
 
 // Fresh subscription state: expires stale ACTIVE subscriptions on read.

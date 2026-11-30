@@ -31,7 +31,7 @@ export async function POST(req: Request) {
     const user = await requireUser()
     const body = (await req.json()) as { plan?: string; provider?: string }
     const plan = (body.plan ?? '').toUpperCase()
-    const provider = ['PAYPAY', 'EKWANZA', 'MULTICAIXA'].includes(body.provider ?? '')
+    const provider = ['PAYPAY', 'EKWANZA'].includes(body.provider ?? '')
       ? (body.provider as string)
       : 'PAYPAY'
     const amountKz = PLAN_PRICES[plan]
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
         plan,
         amountKz,
         provider,
-        entity: RIVO_ENTITY[provider] ?? '00100',
+        entity: RIVO_ENTITY[provider] ?? '10116',
         reference: genReference(),
         status: 'PENDING',
       },

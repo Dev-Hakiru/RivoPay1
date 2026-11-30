@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { genReference, jsonError, handleRouteError, getFreshSubscription } from '@/lib/session'
+import { genReference, jsonError, handleRouteError, getFreshSubscription, RIVO_ENTITY } from '@/lib/session'
 
 type CheckoutBody = {
   productId?: string
@@ -16,7 +16,8 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as CheckoutBody
     const productId = body.productId ?? ''
-    const product = await db.product.findUnique({ where: { id: productId } })
+    let product = await db.product.findUnique({ where: { id: productId } })
+    if (!product) product = await db.product.findUnique({ where: { slug: productId } })
     if (!product || !product.active) {
       return jsonError('Este produto nao esta disponivel ou o link ja nao e valido.', 404)
     }
@@ -33,7 +34,7 @@ export async function POST(req: Request) {
     if (buyerName.length < 2) return jsonError('Indica o teu nome completo.')
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)) return jsonError('Email invalido.')
 
-    const provider = ['PAYPAY', 'EKWANZA', 'MULTICAIXA'].includes(body.provider ?? '')
+    const provider = ['PAYPAY', 'EKWANZA'].includes(body.provider ?? '')
       ? (body.provider as string)
       : 'PAYPAY'
 
@@ -56,19 +57,12 @@ export async function POST(req: Request) {
 
     const totalKz = productKz + bumpKz
 
-    // Payment reference data from seller integrations (fallback to defaults).
-    let entity = '0045'
-    if (provider === 'PAYPAY') {
-      const intg = await db.integration.findFirst({ where: { userId: product.sellerId, provider: 'PAYPAY', active: true } })
-      entity = intg?.entity ?? '0045'
-    } else if (provider === 'EKWANZA') {
-      const intg = await db.integration.findFirst({ where: { userId: product.sellerId, provider: 'EKWANZA', active: true } })
-      entity = intg?.entity ?? '00100'
-    } else {
-      const intg = await db.integration.findFirst({ where: { userId: product.sellerId, provider: 'MULTICAIXA', active: true } })
-      entity = intg?.entity ?? '0023'
-    }
-    const reference = genReference()
+    // Payment routing: entities are platform-fixed; the reference comes from the
+    // product (manually defined by the producer in the wizard). Legacy products
+    // without a manual reference still get a generated one so checkout never breaks.
+    const entity = RIVO_ENTITY[provider] ?? '10116'
+    const manualReference = provider === 'PAYPAY' ? product.paypayReference : product.ekwanzaReference
+    const reference = (manualReference ?? '').trim() || genReference()
 
     const last = await db.order.findFirst({ orderBy: { number: 'desc' }, select: { number: true } })
     const number = (last?.number ?? 0) + 1
