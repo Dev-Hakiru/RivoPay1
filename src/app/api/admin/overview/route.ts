@@ -8,6 +8,7 @@ import {
   notifyAdmins,
   getFreshSubscription,
 } from '@/lib/session'
+import { dispatchWebhooks, testWebhookById } from '@/lib/webhooks'
 
 // Big admin overview: sellers, subscriptions, plan revenue, reports, audit logs, webhooks.
 export async function GET() {
@@ -153,6 +154,8 @@ type AdminAction = {
   userId?: string
   paymentId?: string
   webhookId?: string
+  plan?: string
+  days?: number
 }
 
 export async function POST(req: Request) {
@@ -180,6 +183,36 @@ export async function POST(req: Request) {
       return Response.json({ ok: true, subscription: sub })
     }
 
+    // Admin changes a producer's plan directly (plan + duration in days, 36500 = unlimited).
+    if (body.action === 'setPlan' && body.userId) {
+      const target = await db.user.findUnique({ where: { id: body.userId }, include: { subscription: true } })
+      if (!target) return jsonError('Vendedor nao encontrado.', 404)
+      if (target.role !== 'PRODUCER') return jsonError('So podes alterar o plano de produtores.', 400)
+      const plan = ['TRIAL', 'STARTER', 'PRO', 'BUSINESS'].includes(body.plan ?? '') ? body.plan! : 'STARTER'
+      const days = Math.min(36500, Math.max(1, Math.round(Number(body.days) || 30)))
+      const expiresAt = new Date(Date.now() + days * 24 * 3600 * 1000)
+      const subData =
+        plan === 'TRIAL'
+          ? ({ plan, status: 'TRIALING', startedAt: new Date(), expiresAt } as const)
+          : ({ plan, status: 'ACTIVE', startedAt: new Date(), expiresAt } as const)
+      const sub = target.subscription
+        ? await db.subscription.update({ where: { id: target.subscription.id }, data: subData })
+        : await db.subscription.create({ data: { userId: target.id, ...subData } })
+      await audit(admin.id, 'subscription.plan_changed', { userId: target.id, plan, days })
+      await db.notification.create({
+        data: {
+          userId: target.id,
+          title: plan === 'TRIAL' ? 'Plano Trial activado pela equipa RIVO' : `Plano ${plan} activado pela equipa RIVO`,
+          body:
+            days >= 36500
+              ? 'A equipa RIVO definiu o teu plano. Validade: ilimitada.'
+              : `A equipa RIVO definiu o teu plano. Validade: ${days} dias.`,
+          kind: 'SUBSCRIPTION',
+        },
+      })
+      return Response.json({ ok: true, subscription: sub })
+    }
+
     if (body.action === 'approveSubPayment' && body.paymentId) {
       const payment = await db.subscriptionPayment.findUnique({ where: { id: body.paymentId } })
       if (!payment) return jsonError('Pagamento nao encontrado.', 404)
@@ -198,7 +231,27 @@ export async function POST(req: Request) {
           kind: 'SUBSCRIPTION',
         },
       })
-      return Response.json({ ok: true, subscription: sub })
+
+      // Real webhook dispatch for subscription approvals.
+      const user = await db.user.findUnique({ where: { id: payment.userId }, select: { name: true, email: true } })
+      const hookResults = await dispatchWebhooks('subscription.approved', payment.plan, {
+        subscription: {
+          plan: payment.plan,
+          amountKz: payment.amountKz,
+          provider: payment.provider,
+          entity: payment.entity,
+          reference: payment.reference,
+          status: 'ACTIVE',
+          expiresAt: sub.expiresAt,
+        },
+        user: { id: payment.userId, name: user?.name, email: user?.email },
+      }).catch(() => [])
+      await audit(admin.id, 'subscription.webhooks_fired', {
+        plan: payment.plan,
+        webhooks: hookResults.map((r) => ({ ok: r.ok, status: r.statusCode })),
+      })
+
+      return Response.json({ ok: true, subscription: sub, integrations: { webhooks: hookResults } })
     }
 
     if (body.action === 'rejectSubPayment' && body.paymentId) {
@@ -216,9 +269,21 @@ export async function POST(req: Request) {
     if (body.action === 'testWebhook' && body.webhookId) {
       const hook = await db.webhook.findUnique({ where: { id: body.webhookId } })
       if (!hook) return jsonError('Webhook nao encontrado.', 404)
-      await audit(admin.id, 'webhook.test', { plan: hook.plan, url: hook.url })
-      await notifyAdmins('Webhook testado', `Evento tecnico enviado para ${hook.plan}: ${hook.url}`, 'ALERT')
-      return Response.json({ ok: true, tested: true })
+      const result = await testWebhookById(hook.id).catch((e) => ({
+        webhookId: hook.id,
+        url: hook.url,
+        ok: false,
+        statusCode: null as number | null,
+        error: e instanceof Error ? e.message : String(e),
+        deliveryId: '',
+      }))
+      await audit(admin.id, 'webhook.test', { plan: hook.plan, url: hook.url, ok: result.ok, status: result.statusCode })
+      await notifyAdmins(
+        result.ok ? 'Webhook testado com sucesso' : 'Falha no teste do webhook',
+        `${hook.plan} -> ${hook.url} ${result.ok ? `HTTP ${result.statusCode}` : result.error ?? 'erro'}`,
+        'ALERT',
+      )
+      return Response.json({ ok: true, tested: true, result })
     }
 
     if (body.action === 'testPixel') {
