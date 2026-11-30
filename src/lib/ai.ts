@@ -39,9 +39,17 @@ function extractJson(text: string): unknown {
   return JSON.parse(candidate.slice(start, end + 1))
 }
 
+// Formats the vision model can actually parse. Anything else (HEIC, TIFF, BMP,
+// AVIF...) must be rejected with a friendly message instead of a raw API 1210.
+const SUPPORTED_IMAGE_MIMES = /^data:image\/(jpeg|jpg|png|webp|gif);/i
+const MAX_VISION_DATAURL_CHARS = 5_500_000 // ~4 MB binary after base64
+
 export async function analyzeProofImage(dataUrl: string, ctx: ProofContext): Promise<ProofAnalysis> {
-  if (dataUrl.startsWith('data:image/svg')) {
-    throw new Error('A analise IA suporta apenas imagens raster (JPG, PNG, WEBP). Pede ao comprador para reenviar em JPG ou PNG.')
+  if (!SUPPORTED_IMAGE_MIMES.test(dataUrl)) {
+    throw new Error('Formato de imagem nao suportado pela analise IA. Pede ao comprador para reenviar em JPG ou PNG.')
+  }
+  if (dataUrl.length > MAX_VISION_DATAURL_CHARS) {
+    throw new Error('Comprovativo demasiado grande para analise IA (maximo ~4 MB). Pede uma versao mais leve.')
   }
   const zai = await ZAI.create()
   const providerName = PROVIDER_NAMES[ctx.provider] ?? ctx.provider
