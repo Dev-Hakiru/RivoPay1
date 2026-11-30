@@ -52,6 +52,8 @@ import {
   apiSend,
   downloadCsv,
   fileToDataUrl,
+  imageToNormalizedDataUrl,
+  uploadFileChunked,
   type Bump,
   type Customer,
   type Integration,
@@ -77,6 +79,16 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { useToast } from '@/hooks/use-toast'
 
 type Section = 'dashboard' | 'products' | 'sales' | 'proofs' | 'customers' | 'bumps' | 'tracking' | 'integrations' | 'subscription' | 'notifications' | 'settings'
+
+// Producers often paste "drive.google.com/..." without the scheme — normalise
+// before sending so the API never rejects a valid-looking link.
+function normalizeDeliveryLink(raw: string | null | undefined): string | null {
+  const v = (raw ?? '').trim()
+  if (!v) return null
+  const withScheme = /^https?:\/\//i.test(v) ? v : `https://${v.replace(/^\/+/, '')}`
+  // Must look like a real URL: scheme + host with a dot, no spaces.
+  return /^https?:\/\/[^\s]+\.[^\s]+/i.test(withScheme) ? withScheme : null
+}
 
 const NAV: Array<{ id: Section; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Dashboard', icon: BarChart3 },
@@ -161,7 +173,7 @@ export function ProducerApp({ user, onLogout, initialSection }: { user: SessionU
         <aside
           className={`${
             sidebarOpen ? 'block' : 'hidden'
-          } lg:block fixed lg:sticky top-[57px] lg:top-0 left-0 w-64 h-[calc(100vh-57px)] z-30 bg-[#050505] border-r border-white/5 p-4 self-start`}
+          } lg:block fixed lg:sticky top-[57px] left-0 w-64 h-[calc(100vh-57px)] lg:h-auto lg:max-h-[calc(100vh-57px)] lg:overflow-y-auto thin-scroll z-30 bg-[#050505] border-r border-white/5 p-4 self-start`}
         >
           <nav className="space-y-1">
             {NAV.map((item) => (
@@ -460,10 +472,15 @@ function ImageUploadField({
     }
     setBusy(true)
     try {
-      const url = await fileToDataUrl(file)
-      onChange(url)
+      // Compress client-side, then store on the server via chunked upload so
+      // the DB keeps only a short URL (fast page loads, no 502 payloads).
+      const normalized = await imageToNormalizedDataUrl(file, 1600)
+      const blob = await (await fetch(normalized)).blob()
+      const compressed = new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' })
+      const res = await uploadFileChunked(compressed, 'IMAGE')
+      onChange(res.url)
     } catch {
-      toast({ title: 'Nao foi possivel ler a imagem', variant: 'destructive' })
+      toast({ title: 'Nao foi possivel carregar a imagem', variant: 'destructive' })
     } finally {
       setBusy(false)
     }
@@ -532,7 +549,7 @@ function ImageUploadField({
   )
 }
 
-function ProductsSection() {
+export function ProductsSection({ adminView = false }: { adminView?: boolean }) {
   const { toast } = useToast()
   const [products, setProducts] = useState<Product[]>([])
   const [loading, setLoading] = useState(true)
@@ -540,11 +557,12 @@ function ProductsSection() {
   const [form, setForm] = useState({ ...emptyProductForm })
   const [step, setStep] = useState(1)
   const [saving, setSaving] = useState(false)
+  const [uploadingPct, setUploadingPct] = useState<number | null>(null)
 
   async function load() {
     setLoading(true)
     try {
-      const data = await apiGet<{ products: Product[] }>('/api/products')
+      const data = await apiGet<{ products: Product[] }>(adminView ? '/api/products?scope=all' : '/api/products')
       setProducts(data.products)
     } catch (e) {
       toast({ title: 'Erro ao carregar produtos', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
@@ -599,9 +617,16 @@ function ProductsSection() {
       toast({ title: 'O ficheiro nao pode exceder 50 MB', variant: 'destructive' })
       return
     }
-    const url = await fileToDataUrl(file)
-    setForm((f) => ({ ...f, fileUrl: url, fileName: file.name }))
-    toast({ title: 'Ficheiro carregado com seguranca.', description: 'Guardado de forma privada. O comprador so recebe acesso depois de aprovar o pagamento.' })
+    setUploadingPct(0)
+    try {
+      const res = await uploadFileChunked(file, 'PRODUCT_FILE', (pct) => setUploadingPct(pct))
+      setForm((f) => ({ ...f, fileUrl: res.url, fileName: res.fileName }))
+      toast({ title: 'Ficheiro carregado com seguranca.', description: 'Guardado de forma privada. O comprador so recebe acesso depois de aprovar o pagamento.' })
+    } catch (e) {
+      toast({ title: 'Nao foi possivel carregar o ficheiro', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setUploadingPct(null)
+    }
   }
 
   async function save() {
@@ -615,7 +640,7 @@ function ProductsSection() {
         description: form.description,
         priceKz: Number(form.priceKz),
         promoPriceKz: form.promoPriceKz ? Number(form.promoPriceKz) : null,
-        deliveryLink: form.deliveryLink || null,
+        deliveryLink: normalizeDeliveryLink(form.deliveryLink),
         coverUrl: form.coverUrl,
         bannerUrl: form.bannerUrl,
         fileUrl: form.fileUrl,
@@ -678,6 +703,10 @@ function ProductsSection() {
         </Button>
       </div>
 
+      {adminView ? (
+        <p className="text-xs text-zinc-500">A ver todas as lojas da plataforma. O produto e criado em nome da tua conta de administrador.</p>
+      ) : null}
+
       {loading ? (
         <p className="text-sm text-zinc-500">A carregar produtos...</p>
       ) : products.length === 0 ? (
@@ -704,6 +733,9 @@ function ProductsSection() {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="font-semibold text-white font-manrope truncate">{p.title}</p>
+                  {adminView && p.sellerName ? (
+                    <Badge variant="outline" className="border-white/15 text-zinc-500 text-[10px]">{p.sellerName}</Badge>
+                  ) : null}
                   <Badge variant="outline" className="border-white/15 text-zinc-400 text-[10px]">
                     {p.category}
                   </Badge>
@@ -861,7 +893,20 @@ function ProductsSection() {
               <div className="grid grid-cols-1 gap-4">
                 <div className="space-y-1.5">
                   <Label>Ficheiro do produto (ebook PDF, ZIP, EPUB — ate 50 MB)</Label>
-                  {form.fileUrl ? (
+                  {uploadingPct !== null && (
+                    <div className="rounded-lg border border-[#ef233c]/40 bg-[#ef233c]/[0.06] p-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs text-zinc-300">
+                        <span className="flex items-center gap-2">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ef233c]" /> A enviar de forma segura...
+                        </span>
+                        <span className="font-semibold text-white">{uploadingPct}%</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                        <div className="h-full bg-[#ef233c] transition-all duration-200" style={{ width: `${uploadingPct}%` }} />
+                      </div>
+                    </div>
+                  )}
+                  {uploadingPct === null && (form.fileUrl ? (
                     <div className="rounded-lg border border-white/10 bg-black/40 p-3 flex items-center justify-between">
                       <p className="text-sm text-zinc-300 truncate pr-3">{form.fileName ?? 'ficheiro carregado'}</p>
                       <div className="flex gap-1.5 shrink-0">
@@ -883,7 +928,7 @@ function ProductsSection() {
                       <span className="text-sm text-zinc-400">Toca para carregar o ficheiro privado de entrega</span>
                       <input type="file" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleProductFile(f) }} />
                     </label>
-                  )}
+                  ))}
                   <p className="text-[11px] text-zinc-600">Guardado de forma privada. O comprador so recebe acesso depois de aprovares o pagamento.</p>
                 </div>
                 <div className="space-y-1.5">
@@ -1021,6 +1066,10 @@ function ProductsSection() {
                   }
                   if (step === 2 && (!Number(form.priceKz) || Number(form.priceKz) <= 0)) {
                     toast({ title: 'Define um preco maior que zero', variant: 'destructive' })
+                    return
+                  }
+                  if (step === 4 && form.deliveryLink.trim() && !normalizeDeliveryLink(form.deliveryLink)) {
+                    toast({ title: 'Link de entrega invalido', description: 'Usa um endereco real, ex.: https://drive.google.com/file/...', variant: 'destructive' })
                     return
                   }
                   setStep((s) => Math.min(WIZARD_STEPS.length, s + 1))
@@ -1305,7 +1354,7 @@ export function ProofsSection({ adminView = false }: { adminView?: boolean }) {
       if (adminView) params.set('scope', 'all')
       if (statusFilter !== 'all') params.set('status', statusFilter)
       const data = await apiGet<{ orders: OrderRow[] }>(`/api/orders?${params.toString()}`)
-      setOrders(data.orders.filter((o) => statusFilter === 'all' ? true : true))
+      setOrders(data.orders)
     } catch (e) {
       toast({ title: 'Erro ao carregar comprovativos', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
     } finally {
@@ -1330,11 +1379,17 @@ export function ProofsSection({ adminView = false }: { adminView?: boolean }) {
   async function act(action: 'approve' | 'reject') {
     if (!detail) return
     setActing(true)
+    const num = detail.number
+    const buyer = detail.buyerName
     try {
       await apiSend(`/api/orders/${detail.id}`, 'PATCH', { action, reason: rejectReason })
       toast({
-        title: action === 'approve' ? 'Pagamento confirmado.' : 'Pagamento recusado.',
-        description: action === 'approve' ? 'Webhooks, Meta e UTMify disparados automaticamente.' : undefined,
+        title: action === 'approve' ? `Encomenda #${num} aprovada` : `Encomenda #${num} recusada`,
+        description:
+          action === 'approve'
+            ? `Webhooks, Meta e UTMify disparados. ${buyer} saiu da fila de comprovativos: ve a encomenda em "Comprovativos > Aprovados", em "Encomendas" e o cliente em "Clientes".`
+            : `A encomenda saiu da fila "Aguardam analise": encontra-la em "Comprovativos > Recusados" ou com o filtro "Todos".`,
+        duration: 8000,
       })
       setDetail(null)
       await load()
