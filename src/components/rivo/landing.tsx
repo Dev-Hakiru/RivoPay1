@@ -243,7 +243,7 @@ export function Landing({
       <section id="features" className="py-24 px-6">
         <div className="max-w-7xl mx-auto">
           <div className="mb-14 text-center max-w-3xl mx-auto">
-            <h2 className="text-3xl md:text-5xl font-semibold text-white font-manrope mb-5">
+            <h2 className="text-3xl md:text-5xl font-semibold text-white tracking-tight font-manrope mb-5">
               O sistema operativo para <br />
               <span className="text-[#ef233c]">produtores digitais</span>
             </h2>
