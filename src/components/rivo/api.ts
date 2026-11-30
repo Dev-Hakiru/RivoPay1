@@ -39,6 +39,8 @@ export type Product = {
   showBumps?: boolean
   badgeText?: string | null
   guaranteeText?: string | null
+  paypayReference?: string | null
+  ekwanzaReference?: string | null
   active: boolean
   createdAt: string
   sellerName?: string | null
@@ -273,6 +275,8 @@ export type CheckoutProduct = {
   showBumps?: boolean
   badgeText?: string | null
   guaranteeText?: string | null
+  paypayReference?: string | null
+  ekwanzaReference?: string | null
   sellerName: string
 }
 

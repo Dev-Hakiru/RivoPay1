@@ -75,7 +75,6 @@ export function AppFooter() {
         <div className="flex gap-6">
           <span>PayPay</span>
           <span>E-Kwanza</span>
-          <span>Multicaixa Express</span>
         </div>
         <p>&copy; {new Date().getFullYear()} RIVO. Todos os direitos reservados.</p>
       </div>
@@ -110,7 +109,6 @@ export function LandingFooter() {
           <ul className="space-y-3 text-zinc-400 text-sm">
             <li>PayPay (referencia)</li>
             <li>E-Kwanza (referencia)</li>
-            <li>Multicaixa Express</li>
             <li>Comprovativo manual</li>
           </ul>
         </div>
