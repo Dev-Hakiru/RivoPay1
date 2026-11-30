@@ -8,7 +8,10 @@ function str(v: unknown, max = 300): string {
 }
 
 function dataUrl(v: unknown, maxChars: number): string | null {
-  if (typeof v !== 'string' || !v.startsWith('data:')) return null
+  if (typeof v !== 'string' || !v) return null
+  // Stored uploads: short server path produced by the chunked uploader.
+  if (v.startsWith('/api/files/')) return v.slice(0, 300)
+  if (!v.startsWith('data:')) return null
   if (v.length > maxChars) throw new Error('too_large')
   return v.slice(0, maxChars)
 }
@@ -69,9 +72,18 @@ export async function POST(req: Request) {
       return jsonError('Ficheiro demasiado grande. Maximo: capa/banner 5 MB, produto 50 MB.')
     }
 
-    const deliveryLink = str(body.deliveryLink, 500) || null
-    if (deliveryLink && !/^https:\/\/.+/.test(deliveryLink)) {
-      return jsonError('A ligacao de entrega deve ser um URL HTTPS valido.')
+    // Producers paste links without the scheme ("drive.google.com/...") — normalise
+    // instead of rejecting, then only fail on clearly invalid values.
+    const deliveryLinkRaw = str(body.deliveryLink, 500)
+    let deliveryLink: string | null = null
+    if (deliveryLinkRaw) {
+      const withScheme = /^https?:\/\//i.test(deliveryLinkRaw)
+        ? deliveryLinkRaw
+        : `https://${deliveryLinkRaw.replace(/^\/+/, '')}`
+      if (!/^https?:\/\/[^\s]+\.[^\s]+/i.test(withScheme)) {
+        return jsonError('Link de entrega invalido. Exemplo: https://drive.google.com/file/...')
+      }
+      deliveryLink = withScheme
     }
 
     // Payment references are defined manually by the producer per product.

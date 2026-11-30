@@ -5,7 +5,6 @@ type Ctx = { params: Promise<{ id: string }> }
 
 // Public: checkout page fetches product + bumps + seller info.
 // Accepts both the raw id and the pretty slug (?p=<slug>).
-// The account holder name never leaves the server: no owner name is exposed here.
 export async function GET(_req: Request, { params }: Ctx) {
   try {
     const { id } = await params
@@ -97,21 +96,30 @@ export async function PATCH(req: Request, { params }: Ctx) {
       data.promoPriceKz = p && p > 0 ? Math.round(p) : null
     }
     if (typeof body.coverUrl === 'string' || body.coverUrl === null) {
-      data.coverUrl = typeof body.coverUrl === 'string' && body.coverUrl.startsWith('data:') ? body.coverUrl.slice(0, 7_000_000) : null
+      const v = body.coverUrl
+      data.coverUrl = typeof v === 'string' && v ? (v.startsWith('/api/files/') ? v.slice(0, 300) : v.startsWith('data:') ? v.slice(0, 7_000_000) : null) : null
     }
     if (typeof body.bannerUrl === 'string' || body.bannerUrl === null) {
-      data.bannerUrl = typeof body.bannerUrl === 'string' && body.bannerUrl.startsWith('data:') ? body.bannerUrl.slice(0, 7_000_000) : null
+      const v = body.bannerUrl
+      data.bannerUrl = typeof v === 'string' && v ? (v.startsWith('/api/files/') ? v.slice(0, 300) : v.startsWith('data:') ? v.slice(0, 7_000_000) : null) : null
     }
     if (typeof body.fileUrl === 'string' || body.fileUrl === null) {
-      if (typeof body.fileUrl === 'string' && body.fileUrl.length > 70_000_000) {
+      const v = body.fileUrl
+      if (typeof v === 'string' && v.startsWith('data:') && v.length > 70_000_000) {
         return jsonError('O ficheiro nao pode exceder 50 MB.')
       }
-      data.fileUrl = typeof body.fileUrl === 'string' && body.fileUrl.startsWith('data:') ? body.fileUrl : null
+      data.fileUrl = typeof v === 'string' && v ? (v.startsWith('/api/files/') ? v.slice(0, 300) : v.startsWith('data:') ? v : null) : null
     }
     if (typeof body.fileName === 'string') data.fileName = body.fileName.trim().slice(0, 200) || null
     if (typeof body.deliveryLink === 'string' || body.deliveryLink === null) {
-      const link = typeof body.deliveryLink === 'string' ? body.deliveryLink.trim() : null
-      if (link && !/^https:\/\/.+/.test(link)) return jsonError('A ligacao de entrega deve ser um URL HTTPS valido.')
+      const raw = typeof body.deliveryLink === 'string' ? body.deliveryLink.trim() : ''
+      let link: string | null = null
+      if (raw) {
+        link = /^https?:\/\//i.test(raw) ? raw : `https://${raw.replace(/^\/+/, '')}`
+        if (!/^https?:\/\/[^\s]+\.[^\s]+/i.test(link)) {
+          return jsonError('Link de entrega invalido. Exemplo: https://drive.google.com/file/...')
+        }
+      }
       data.deliveryLink = link
     }
     if (typeof body.checkoutHeadline === 'string') data.checkoutHeadline = body.checkoutHeadline.trim().slice(0, 160) || null
