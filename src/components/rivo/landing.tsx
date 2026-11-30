@@ -105,22 +105,23 @@ export function Landing({
             <a href="#precos" className="text-sm font-medium text-zinc-400 hover:text-white transition-colors">Precos</a>
             <a href="#faq" className="text-sm font-medium text-zinc-400 hover:text-white transition-colors">FAQ</a>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             <button
               onClick={onLogin}
-              className="hidden sm:block text-sm font-medium text-zinc-300 hover:text-white transition-colors"
+              className="text-sm font-semibold text-white border border-white/25 rounded-full px-4 py-2 hover:bg-white/10 hover:border-white/40 transition-colors"
             >
               Entrar
             </button>
             <button
               onClick={onGetStarted}
-              className="group relative inline-flex items-center justify-center overflow-hidden rounded-full bg-white/5 px-5 py-2 transition-transform active:scale-95"
+              className="group relative inline-flex items-center justify-center overflow-hidden rounded-full bg-white/5 px-3.5 sm:px-5 py-2 transition-transform active:scale-95"
             >
               <span className="absolute inset-0 border border-white/10 rounded-full" />
               <span className="absolute inset-[-100%] animate-[spin_3s_linear_infinite] bg-[conic-gradient(from_90deg_at_50%_50%,transparent_0%,transparent_75%,#ef233c_100%)] opacity-0 group-hover:opacity-100 transition-opacity" />
               <span className="absolute inset-[1px] rounded-full bg-black" />
-              <span className="relative z-10 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-white font-manrope">
-                Comecar agora
+              <span className="relative z-10 flex items-center gap-2 whitespace-nowrap text-[11px] sm:text-xs font-bold uppercase tracking-wider text-white font-manrope">
+                <span className="hidden min-[400px]:inline">Comecar agora</span>
+                <span className="inline min-[400px]:hidden">Comecar</span>
                 <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
               </span>
             </button>
