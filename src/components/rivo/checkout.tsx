@@ -1,25 +1,31 @@
 'use client'
 
+// Checkout público do RIVO — cópia 1:1 do checkout da KuboPay (kubopay.online):
+// cartão único max-w-xl sobre fundo claro (slate-50), faixa escura "Pagamento por
+// referência", "Seus Dados" com telefone +244 fixo, order bumps tracejados, botão
+// grande de referência, painel Entidade/Referência, "Como pagar" numerado, zona de
+// envio do comprovativo (verde) com data do pagamento e oferta de saída (50% OFF).
+// Identidade RIVO: vermelho #ef233c (em vez do violeta da KuboPay) + font-manrope.
+
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
-  ArrowRight,
   BadgeCheck,
-  Banknote,
   Check,
   CheckCircle2,
   Copy,
   Download,
   ExternalLink,
   FileUp,
-  Loader2,
   Lock,
-  ShieldCheck,
+  Loader2,
+  Package,
+  Smartphone,
   Timer,
   Trash2,
   UploadCloud,
+  XCircle,
 } from 'lucide-react'
-import { Logo, RivoBackground, AppFooter, ExitOfferDialog, ShinyCta } from '@/components/rivo/chrome'
 import {
   apiGet,
   apiSend,
@@ -29,34 +35,19 @@ import {
   type PublicBump,
   type CreatedOrder,
 } from '@/components/rivo/api'
-import { kz, providerLabel, fmtDateTime } from '@/lib/rivo'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Checkbox } from '@/components/ui/checkbox'
+import { kz, fmtDateTime } from '@/lib/rivo'
 import { useToast } from '@/hooks/use-toast'
 
 type Provider = 'PAYPAY' | 'EKWANZA'
 
-const PROVIDERS: Array<{ id: Provider; label: string; hint: string }> = [
-  { id: 'PAYPAY', label: 'PayPay', hint: 'Referencia no ATM ou app' },
-  { id: 'EKWANZA', label: 'E-Kwanza', hint: 'Pagamento por referencia' },
+const PROVIDERS: Array<{ id: Provider; label: string; entity: string; hint: string }> = [
+  { id: 'PAYPAY', label: 'PayPay', entity: '10116', hint: 'Multicaixa Express ou ATM' },
+  { id: 'EKWANZA', label: 'E-Kwanza', entity: '525', hint: 'App E-Kwanza ou ATM' },
 ]
 
-const PROVIDER_STEPS: Record<Provider, string[]> = {
-  PAYPAY: [
-    'Abre a app PayPay (ou disca *770# no teu telefone).',
-    'Escolhe a opcao "Pagamentos por Referencia".',
-    'Introduz a entidade e a referencia apresentadas acima.',
-    'Confirma o valor e finaliza o pagamento. Guarda o comprovativo.',
-  ],
-  EKWANZA: [
-    'Abre a app E-Kwanza e entra na tua conta.',
-    'Escolhe "Pagamentos" e depois "Pagamento por Referencia".',
-    'Introduz a entidade, a referencia e confirma o valor.',
-    'Finaliza e guarda a captura do comprovativo.',
-  ],
-}
+// Estilo dos inputs (igual ao B da KuboPay, com o vermelho RIVO no focus ring).
+const INPUT =
+  'h-14 w-full rounded-xl border border-slate-200 bg-white px-5 text-base text-slate-900 outline-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-[#ef233c]'
 
 type FbqFn = (...args: unknown[]) => void
 
@@ -122,6 +113,40 @@ function useCountdown(minutes: number, resetKey: unknown) {
   return { label: `${mm}:${ss}`, expired: secondsLeft === 0 }
 }
 
+// Logo RIVO para fundos claros (o Logo do chrome usa texto branco).
+function LightLogo() {
+  return (
+    <div className="flex items-center gap-2">
+      <div className="size-4 rounded-sm rotate-45 bg-[#ef233c] shadow-[0_0_10px_rgba(239,35,60,0.45)]" />
+      <span className="text-base font-bold font-manrope tracking-tight text-slate-900">RIVO</span>
+    </div>
+  )
+}
+
+function CountdownBanner({
+  label,
+  expired,
+  text,
+}: {
+  label: string
+  expired: boolean
+  text: string
+}) {
+  return (
+    <div
+      className={`flex items-center justify-between gap-3 rounded-xl border p-4 ${
+        expired ? 'border-red-300 bg-red-50' : 'border-amber-300 bg-amber-50'
+      }`}
+    >
+      <div className="flex items-center gap-3">
+        <Timer className={`size-5 shrink-0 ${expired ? 'text-red-500' : 'text-amber-600'}`} />
+        <p className={`text-sm font-semibold ${expired ? 'text-red-700' : 'text-amber-900'}`}>{text}</p>
+      </div>
+      <span className={`text-2xl font-bold tracking-widest ${expired ? 'text-red-500' : 'text-amber-900'}`}>{label}</span>
+    </div>
+  )
+}
+
 export function CheckoutView({ productId, onHome }: { productId: string; onHome: () => void }) {
   const { toast } = useToast()
 
@@ -135,12 +160,14 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
   const [selectedBumps, setSelectedBumps] = useState<Set<string>>(new Set())
   const [exitApplied, setExitApplied] = useState(false)
   const [exitShown, setExitShown] = useState(false)
+  const [exitClosed, setExitClosed] = useState(false)
   const [provider, setProvider] = useState<Provider>('PAYPAY')
   const [creating, setCreating] = useState(false)
   const [order, setOrder] = useState<CreatedOrder | null>(null)
   const [proofPreview, setProofPreview] = useState<{ dataUrl: string; name: string; isImage: boolean } | null>(null)
   const [sendingProof, setSendingProof] = useState(false)
   const [proofSent, setProofSent] = useState(false)
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10))
   const utmRef = useRef<Record<string, string>>({})
 
   const countdownMinutes = product?.countdownEnabled ? Math.min(180, Math.max(3, product.countdownMinutes ?? 15)) : 15
@@ -180,17 +207,36 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
     }
   }, [productId])
 
-  // Exit-intent: cursor leaves viewport top before any order is created.
+  // Exit-intent (copia da KuboPay): cursor sai pelo topo OU tecla "voltar"
+  // antes de existir encomenda. Um estado guard no historico segura a saida
+  // para conseguir mostrar a oferta de 50%; "Nao, obrigado" consome o guard.
   useEffect(() => {
-    if (order || exitShown) return
-    function onMouseOut(e: MouseEvent) {
-      if (e.clientY <= 0 && !exitShown && !order) {
-        setExitShown(true)
-      }
+    if (!product || order || exitShown || exitClosed) return
+    let fired = false
+    const fire = () => {
+      if (fired) return
+      fired = true
+      setExitShown(true)
     }
-    document.addEventListener('mouseout', onMouseOut)
-    return () => document.removeEventListener('mouseout', onMouseOut)
-  }, [order, exitShown])
+    const onLeave = (e: MouseEvent) => {
+      if (e.clientY <= 0) fire()
+    }
+    const onPop = () => {
+      fire()
+      window.history.pushState({ rivoExitGuard: true }, '', window.location.href)
+    }
+    window.history.pushState({ rivoExitGuard: true }, '', window.location.href)
+    document.addEventListener('mouseleave', onLeave)
+    window.addEventListener('popstate', onPop)
+    return () => {
+      document.removeEventListener('mouseleave', onLeave)
+      window.removeEventListener('popstate', onPop)
+    }
+  }, [product, order, exitShown, exitClosed])
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }, [order?.id, proofSent])
 
   const baseProductKz = product
     ? product.promoPriceKz && product.promoPriceKz > 0
@@ -200,6 +246,8 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
   const productKz = exitApplied ? Math.ceil(baseProductKz * 0.5) : baseProductKz
   const bumpKz = bumps.filter((b) => selectedBumps.has(b.id)).reduce((acc, b) => acc + b.priceKz, 0)
   const totalKz = productKz + bumpKz
+  const phoneDigits = buyer.phone.replace(/\D/g, '')
+  const canPay = buyer.name.trim().length >= 2 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer.email) && phoneDigits.length >= 9
 
   async function acceptExit() {
     if (!product) return
@@ -211,18 +259,27 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
       }
     } catch (e) {
       toast({ title: 'Oferta indisponivel', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setExitShown(false)
     }
   }
 
+  function declineExit() {
+    setExitShown(false)
+    setExitClosed(true)
+    // consome o estado guard colocado no historico pelo exit-intent
+    window.history.back()
+  }
+
   async function createOrder() {
-    if (!product) return
+    if (!product || !canPay) return
     setCreating(true)
     try {
       const res = await apiSend<{ ok: boolean; order: CreatedOrder }>('/api/checkout', 'POST', {
         productId: product.id,
         buyerName: buyer.name,
         buyerEmail: buyer.email,
-        buyerPhone: buyer.phone,
+        buyerPhone: `+244 ${phoneDigits}`,
         bumpIds: Array.from(selectedBumps),
         exitOffer: exitApplied,
         provider,
@@ -239,7 +296,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
 
   async function pickProof(file: File) {
     if (file.size > 10 * 1024 * 1024) {
-      toast({ title: 'O comprovativo nao pode exceder 10 MB', variant: 'destructive' })
+      toast({ title: 'O comprovativo não pode exceder 10 MB', variant: 'destructive' })
       return
     }
     try {
@@ -252,10 +309,17 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
   }
 
   async function sendProof() {
-    if (!order || !proofPreview) return
+    if (!order || !proofPreview) {
+      toast({ title: 'Escolhe um comprovativo antes de continuar.', variant: 'destructive' })
+      return
+    }
     setSendingProof(true)
     try {
-      await apiSend(`/api/checkout/${order.id}`, 'PATCH', { proofName: proofPreview.name, proofUrl: proofPreview.dataUrl })
+      await apiSend(`/api/checkout/${order.id}`, 'PATCH', {
+        proofName: proofPreview.name,
+        proofUrl: proofPreview.dataUrl,
+        paymentDate,
+      })
       fireFbq('Purchase', { value: order.totalKz, currency: 'AOA' }, `order-${order.id}`)
       setProofSent(true)
     } catch (e) {
@@ -278,421 +342,466 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
     else onHome()
   }
 
-  const stepperStep = proofSent ? 3 : order ? 2 : 1
-  const stepper = (
-    <div className="flex items-center gap-2" aria-label="Progresso do checkout">
-      {['Dados', 'Pagamento', 'Comprovativo'].map((label, i) => {
-        const n = i + 1
-        const done = n < stepperStep
-        const current = n === stepperStep
-        return (
-          <div key={label} className="flex items-center gap-2">
-            <span
-              className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold border shrink-0 ${
-                current
-                  ? 'bg-[#ef233c] border-[#ef233c] text-white'
-                  : done
-                    ? 'bg-[#ef233c]/20 border-[#ef233c]/50 text-red-200'
-                    : 'border-white/15 text-zinc-600'
-              }`}
-            >
-              {done ? <Check className="w-3 h-3" /> : n}
-            </span>
-            <span className={`text-[11px] whitespace-nowrap hidden sm:block ${current ? 'text-white font-semibold' : done ? 'text-zinc-300' : 'text-zinc-600'}`}>
-              {label}
-            </span>
-            {n < 3 && <span className="w-5 h-px bg-white/10" aria-hidden="true" />}
-          </div>
-        )
-      })}
-    </div>
-  )
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-white px-5 py-16 text-center text-slate-500 [color-scheme:light]">
+        <Loader2 className="mx-auto size-6 animate-spin text-slate-400" />
+        <p className="mt-3 text-sm">A carregar…</p>
+      </main>
+    )
+  }
+
+  if (loadError || !product) {
+    return (
+      <main className="min-h-screen bg-white px-5 py-24 text-center text-slate-900 [color-scheme:light]">
+        <h1 className="text-3xl font-bold font-manrope">Produto não encontrado</h1>
+        <p className="mt-3 text-slate-500">{loadError ?? 'Este produto não está disponível ou o link já não é válido.'}</p>
+        <button
+          type="button"
+          onClick={onHome}
+          className="mt-8 inline-flex h-11 items-center rounded-xl bg-slate-900 px-5 text-sm font-semibold text-white hover:bg-slate-800"
+        >
+          Voltar ao catálogo
+        </button>
+      </main>
+    )
+  }
+
+  const providerMeta = PROVIDERS.find((p) => p.id === (order?.provider as Provider | undefined)) ?? PROVIDERS[0]
+  const providerName = providerMeta.label
+  const paySteps = order
+    ? [
+        `Abre a aplicação ${providerName} ou o Multicaixa Express / ATM.`,
+        'Escolhe Pagamentos → Pagamento por referência.',
+        'Introduz a entidade e a referência apresentadas acima.',
+        `Confirma o valor a pagar: ${kz(order.totalKz)}.`,
+        'Finaliza o pagamento e guarda o comprovativo (captura de ecrã ou PDF).',
+        'Volta a esta página e envia o comprovativo na área abaixo.',
+      ]
+    : []
 
   return (
-    <div className="min-h-screen flex flex-col relative z-10">
-      <RivoBackground dim />
-      <header className="sticky top-0 z-40 px-4 pt-4 bg-gradient-to-b from-black/80 to-transparent">
-        <div className="max-w-5xl mx-auto flex items-center justify-between bg-black/60 backdrop-blur-xl border border-white/10 rounded-full px-5 py-2.5">
-          <button onClick={onHome} className="flex items-center gap-2 text-sm text-zinc-400 hover:text-white transition-colors">
-            <ArrowLeft className="w-4 h-4" /> Catalogo
-          </button>
-          <Logo size="sm" />
-          <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
-            <Lock className="w-3 h-3" /> Checkout seguro
-          </span>
-        </div>
-      </header>
+    <main className="min-h-screen bg-slate-50 px-3 py-5 text-slate-900 [color-scheme:light] sm:py-10">
+      <div className="mx-auto max-w-xl">
+        <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+          {product.bannerUrl && (
+            <img src={product.bannerUrl} alt={`Banner de ${product.title}`} className="block max-h-56 w-full object-cover" />
+          )}
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8">
-        {loading ? (
-          <div className="flex items-center justify-center py-24 text-zinc-500">
-            <Loader2 className="w-6 h-6 animate-spin" />
+          <div className="flex items-center justify-center gap-2 bg-slate-900 py-3 text-base font-bold text-white">
+            <Lock className="size-5" /> Pagamento por referência
           </div>
-        ) : loadError || !product ? (
-          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-10 text-center">
-            <p className="text-lg text-zinc-300 font-manrope font-semibold mb-2">
-              {loadError ?? 'Este produto nao esta disponivel ou o link ja nao e valido.'}
-            </p>
-            <Button variant="outline" className="mt-4 border-white/10 bg-white/5 text-white" onClick={onHome}>
-              Voltar ao catalogo
-            </Button>
-          </div>
-        ) : proofSent ? (
-          /* ============ STAGE 3: proof received ============ */
-          <div className="max-w-2xl mx-auto space-y-5">
-            <div className="flex justify-center">{stepper}</div>
-            <div className="rounded-2xl border border-[#ef233c]/40 bg-[#ef233c]/[0.06] p-8 text-center">
-              <CheckCircle2 className="w-12 h-12 text-[#ef233c] mx-auto mb-4" />
-              <h1 className="text-2xl font-bold font-manrope text-white">Comprovativo enviado!</h1>
-              <p className="text-sm text-zinc-300 mt-2">
-                Encomenda <strong className="text-white">#{order?.number}</strong> registada com o comprovativo. O vendedor vai
-                analisar o pagamento e o produto fica disponivel automaticamente apos a aprovacao.
-              </p>
-              <div className="flex flex-col sm:flex-row gap-3 justify-center mt-6">
-                <Button className="bg-[#ef233c] hover:bg-red-700 text-white" onClick={goToStatus}>
-                  Ver estado da encomenda <ArrowRight className="w-4 h-4 ml-1" />
-                </Button>
-                <Button variant="outline" className="border-white/10 bg-white/5 text-white" onClick={onHome}>
-                  Voltar ao catalogo
-                </Button>
-              </div>
-            </div>
-            <p className="text-xs text-zinc-600 text-center">
-              Guarda esta pagina: o estado da encomenda actualiza automaticamente apos a verificacao.
-            </p>
-          </div>
-        ) : order ? (
-          /* ============ STAGE 2: reference + proof upload ============ */
-          <div className="max-w-2xl mx-auto space-y-5">
-            <div className="flex justify-center">{stepper}</div>
-            {product.countdownEnabled && (
-              <div className={`rounded-xl border p-4 flex items-center justify-between gap-3 ${stage2.expired ? 'border-red-900 bg-red-950/40' : 'border-[#ef233c]/50 bg-[#ef233c]/10'}`}>
-                <div className="flex items-center gap-3">
-                  <Timer className={`w-5 h-5 ${stage2.expired ? 'text-red-400' : 'text-[#ef233c]'}`} />
-                  <div>
-                    <p className="text-sm font-semibold text-white font-manrope">
-                      {stage2.expired ? 'Referencia expirada' : 'Completa o pagamento'}
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      {stage2.expired ? 'Cria uma nova encomenda para gerar uma referencia valida.' : 'A referencia fica reservada para o teu nome durante o tempo abaixo.'}
-                    </p>
-                  </div>
-                </div>
-                <span className={`text-2xl font-bold font-manrope tracking-widest ${stage2.expired ? 'text-red-400' : 'text-white'}`}>{stage2.label}</span>
-              </div>
-            )}
 
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="font-semibold font-manrope text-white text-lg">Encomenda #{order.number}</h2>
-                <span className="text-xs text-zinc-500">{providerLabel(order.provider)}</span>
-              </div>
-              <div className="rounded-xl bg-black border border-[#ef233c]/40 p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-xs uppercase tracking-widest text-zinc-500">Entidade</p>
-                    <p className="text-3xl font-bold font-manrope text-white tracking-[0.25em]">{order.entity}</p>
-                  </div>
-                  <Button variant="ghost" size="sm" className="text-zinc-400 hover:text-white" onClick={() => copy(order.entity, 'Entidade')}>
-                    <Copy className="w-4 h-4" />
-                  </Button>
-                </div>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-xs uppercase tracking-widest text-zinc-500">Referencia</p>
-                    <p className="text-3xl font-bold font-manrope text-[#ef233c] tracking-[0.25em]">{order.reference}</p>
-                  </div>
-                  <Button variant="ghost" size="sm" className="text-zinc-400 hover:text-white" onClick={() => copy(order.reference, 'Referencia')}>
-                    <Copy className="w-4 h-4" />
-                  </Button>
-                </div>
-                <div className="border-t border-white/10 pt-3 flex items-center justify-between">
-                  <span className="text-sm text-zinc-300">Valor exacto a pagar:</span>
-                  <span className="text-2xl font-bold font-manrope text-white">{kz(order.totalKz)}</span>
-                </div>
-              </div>
-
-              <div className="mt-5 rounded-xl border border-white/10 bg-white/[0.02] p-4">
-                <p className="text-xs uppercase tracking-widest text-zinc-500 mb-3 font-manrope">
-                  Como pagar no {providerLabel(order.provider)}
-                </p>
-                <ol className="space-y-2 text-sm text-zinc-300 list-decimal list-inside">
-                  {PROVIDER_STEPS[order.provider as Provider].map((s, i) => (
-                    <li key={i} className={i === 2 ? 'text-white font-medium' : ''}>{s}</li>
-                  ))}
-                </ol>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 space-y-4">
-              <h3 className="font-semibold font-manrope text-white flex items-center gap-2">
-                <FileUp className="w-4 h-4 text-[#ef233c]" /> Enviar comprovativo de pagamento
-              </h3>
-              {!proofPreview ? (
-                <label className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/20 p-10 cursor-pointer hover:border-[#ef233c] transition-colors text-center">
-                  <UploadCloud className="w-9 h-9 text-[#ef233c]" />
-                  <span className="text-sm text-zinc-300 font-medium">Captura de ecran ou PDF do pagamento, ate 10 MB</span>
-                  <span className="text-xs text-zinc-600">Toca para escolher o ficheiro</span>
-                  <input
-                    type="file"
-                    accept="image/*,application/pdf"
-                    className="sr-only"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0]
-                      if (f) void pickProof(f)
-                    }}
-                  />
-                </label>
+          <div className="p-5 sm:p-7">
+            {/* Cabeçalho do produto (copia da KuboPay) */}
+            <div className="flex gap-4 border-b border-slate-200 pb-6">
+              {product.coverUrl ? (
+                <img
+                  src={product.coverUrl}
+                  alt={`Capa de ${product.title}`}
+                  className="size-24 shrink-0 rounded-xl object-cover shadow-md sm:size-28"
+                />
               ) : (
-                <div className="space-y-3">
-                  <div className="rounded-xl border border-white/10 bg-black/40 p-3">
-                    {proofPreview.isImage ? (
-                      <img src={proofPreview.dataUrl} alt="Pre-visualizacao do comprovativo" className="max-h-64 mx-auto rounded-lg" />
-                    ) : (
-                      <p className="flex items-center gap-2 text-sm text-zinc-300 py-4 justify-center">
-                        <FileUp className="w-4 h-4 text-[#ef233c]" /> {proofPreview.name}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    <Button
-                      className="flex-1 bg-[#ef233c] hover:bg-red-700 text-white"
-                      disabled={sendingProof}
-                      onClick={() => void sendProof()}
-                    >
-                      {sendingProof ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4 mr-1" />}
-                      Confirmar e enviar comprovativo
-                    </Button>
-                    <Button
-                      variant="outline"
-                      className="border-white/15 bg-white/5 text-zinc-300"
-                      disabled={sendingProof}
-                      onClick={() => setProofPreview(null)}
-                      aria-label="Remover comprovativo"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
-                  </div>
+                <div className="grid size-24 shrink-0 place-items-center rounded-xl bg-slate-100 sm:size-28">
+                  <Package className="size-8 text-slate-400" />
                 </div>
               )}
-              <p className="text-[11px] text-zinc-600">
-                O envio do comprovativo, por si so, nao confirma a compra. A encomenda so e aprovada depois de o vendedor
-                verificar o pagamento no extrato.
-              </p>
-            </div>
-          </div>
-        ) : (
-          /* ============ STAGE 1: buyer form + payment method ============ */
-          <div className="space-y-6">
-            <div className="flex justify-center">{stepper}</div>
-            {product.countdownEnabled && (
-              <div className={`rounded-xl border p-4 flex items-center justify-between gap-3 ${stage1.expired ? 'border-red-900 bg-red-950/40' : 'border-[#ef233c]/50 bg-[#ef233c]/10'}`}>
-                <div className="flex items-center gap-3">
-                  <Timer className={`w-5 h-5 ${stage1.expired ? 'text-red-400' : 'text-[#ef233c]'}`} />
-                  <p className="text-sm font-semibold text-white font-manrope">
-                    {stage1.expired ? 'A oferta desta pagina pode terminar a qualquer momento' : 'A tua vaga/stock esta reservado por tempo limitado'}
-                  </p>
-                </div>
-                <span className={`text-2xl font-bold font-manrope tracking-widest ${stage1.expired ? 'text-red-400' : 'text-white'}`}>{stage1.label}</span>
+              <div className="min-w-0">
+                <h1 className="text-xl font-bold leading-tight font-manrope sm:text-2xl">{product.title}</h1>
+                {product.description && <p className="mt-1 line-clamp-2 text-sm text-slate-500">{product.description}</p>}
+                <p className="mt-3 text-2xl font-bold text-[#ef233c]">
+                  {kz(productKz)}
+                  {exitApplied && <span className="ml-2 text-xs font-semibold text-emerald-700">50% OFF</span>}
+                </p>
+                {exitApplied && <p className="text-xs text-slate-500 line-through">{kz(baseProductKz)}</p>}
               </div>
-            )}
+            </div>
 
-            {product.bannerUrl && (
-              <img src={product.bannerUrl} alt={`Banner de ${product.title}`} className="w-full rounded-2xl border border-white/10 object-cover max-h-52" />
-            )}
+            {proofSent ? (
+              /* ===== ETAPA 3: comprovativo recebido ===== */
+              <div className="space-y-5 pt-6 text-center">
+                <p className="rounded-xl bg-emerald-50 p-3 text-sm font-medium text-emerald-800">
+                  Comprovativo enviado com sucesso.
+                </p>
+                <CheckCircle2 className="mx-auto size-12 text-emerald-600" />
+                <h2 className="text-2xl font-bold font-manrope">Recebemos a tua encomenda</h2>
+                <p className="text-sm text-slate-500">
+                  Encomenda{' '}
+                  <span className="font-mono font-semibold text-slate-900">#{order?.number}</span> registada com o
+                  comprovativo. O vendedor vai analisar o pagamento e o produto fica disponível automaticamente após a
+                  aprovação.
+                </p>
+                <button
+                  type="button"
+                  onClick={goToStatus}
+                  className="h-12 w-full rounded-xl bg-slate-900 font-semibold text-white hover:bg-slate-800"
+                >
+                  Ver estado da encomenda
+                </button>
+              </div>
+            ) : order ? (
+              /* ===== ETAPA 2: referencia + envio do comprovativo ===== */
+              <div className="space-y-6 pt-6">
+                <div className="flex items-end justify-between">
+                  <p className="text-sm text-slate-500">
+                    Encomenda <span className="font-mono font-semibold text-slate-900">#{order.number}</span>
+                  </p>
+                  <p className="text-2xl font-bold text-[#ef233c]">{kz(order.totalKz)}</p>
+                </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-6 items-start">
-              {/* Left: product + form */}
-              <div className="space-y-5 min-w-0">
-                <div className="flex flex-col sm:flex-row gap-5">
-                  {product.coverUrl && product.coverUrl.startsWith('data:image') ? (
-                    <img src={product.coverUrl} alt={`Capa de ${product.title}`} className="w-full sm:w-40 h-40 rounded-xl border border-white/10 object-cover" />
-                  ) : null}
-                  <div className="flex-1">
-                    <p className="text-xs uppercase tracking-widest text-[#ef233c] font-bold font-manrope mb-1">
-                      {product.category} &middot; por {product.sellerName}
-                    </p>
-                    <h1 className="text-2xl sm:text-3xl font-bold font-manrope text-white">
-                      {product.checkoutHeadline || product.headline || product.title}
-                    </h1>
-                    {product.checkoutSubtext && (
-                      <p className="text-sm text-zinc-300 mt-1 font-medium">{product.checkoutSubtext}</p>
-                    )}
-                    <p className="text-sm text-zinc-400 mt-2 whitespace-pre-line line-clamp-6">{product.description}</p>
+                {product.countdownEnabled && (
+                  <CountdownBanner
+                    label={stage2.label}
+                    expired={stage2.expired}
+                    text={
+                      stage2.expired
+                        ? 'Referência expirada — cria uma nova encomenda para gerar outra válida.'
+                        : 'Completa o pagamento dentro do tempo abaixo.'
+                    }
+                  />
+                )}
+
+                {/* Painel Entidade / Referência (copia da KuboPay, violeta -> RIVO) */}
+                <div className="grid grid-cols-2 gap-3 rounded-2xl bg-[#ef233c]/[0.06] p-5">
+                  <div>
+                    <span className="text-xs text-slate-500">Entidade</span>
+                    <div className="mt-1 flex items-center gap-2">
+                      <p className="break-all font-mono text-2xl font-bold">{order.entity}</p>
+                      <button
+                        type="button"
+                        aria-label="Copiar entidade"
+                        onClick={() => copy(order.entity, 'Entidade')}
+                        className="text-slate-400 transition-colors hover:text-slate-700"
+                      >
+                        <Copy className="size-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-xs text-slate-500">Referência</span>
+                    <div className="mt-1 flex items-center gap-2">
+                      <p className="break-all font-mono text-2xl font-bold">{order.reference}</p>
+                      <button
+                        type="button"
+                        aria-label="Copiar referência"
+                        onClick={() => copy(order.reference, 'Referência')}
+                        className="text-slate-400 transition-colors hover:text-slate-700"
+                      >
+                        <Copy className="size-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-xs text-slate-500">Valor</span>
+                    <p className="mt-1 font-mono text-lg font-bold">{kz(order.totalKz)}</p>
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 space-y-4">
-                  <h2 className="font-semibold font-manrope text-white">Os teus dados</h2>
+                {/* Como pagar (copia da KuboPay) */}
+                <div>
+                  <h2 className="font-semibold font-manrope">Como pagar</h2>
+                  <ol className="mt-3 space-y-2.5">
+                    {paySteps.map((s, i) => (
+                      <li key={i} className="flex gap-3 text-sm text-slate-600">
+                        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[#ef233c] text-xs font-bold text-white">
+                          {i + 1}
+                        </span>
+                        <span className="pt-0.5">{s}</span>
+                      </li>
+                    ))}
+                  </ol>
+                  {product.checkoutSubtext && (
+                    <p className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{product.checkoutSubtext}</p>
+                  )}
+                </div>
+
+                {/* Envio do comprovativo (zona verde, copia da KuboPay) */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void sendProof()
+                  }}
+                  className="space-y-4"
+                >
+                  <label
+                    htmlFor="payment-proof"
+                    className="flex cursor-pointer flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-emerald-500 bg-emerald-50 px-5 py-8 text-center transition-colors hover:bg-emerald-100"
+                  >
+                    {proofPreview ? (
+                      proofPreview.isImage ? (
+                        <img
+                          src={proofPreview.dataUrl}
+                          alt="Pré-visualização do comprovativo"
+                          className="max-h-40 rounded-lg border border-emerald-200 object-contain"
+                        />
+                      ) : (
+                        <p className="flex items-center gap-2 text-sm font-medium text-emerald-900">
+                          <FileUp className="size-5" /> {proofPreview.name}
+                        </p>
+                      )
+                    ) : (
+                      <>
+                        <span className="grid size-14 place-items-center rounded-full bg-emerald-600 text-white">
+                          <UploadCloud className="size-7" />
+                        </span>
+                        <span className="text-lg font-bold text-emerald-900">Enviar comprovativo de pagamento</span>
+                        <span className="text-sm text-emerald-800">
+                          Toca para escolher o print do pagamento ou PDF, até 10 MB
+                        </span>
+                      </>
+                    )}
+                    <input
+                      id="payment-proof"
+                      type="file"
+                      accept="image/*,application/pdf"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        if (f) void pickProof(f)
+                      }}
+                    />
+                  </label>
+                  {proofPreview && (
+                    <button
+                      type="button"
+                      onClick={() => setProofPreview(null)}
+                      className="mx-auto flex items-center gap-1.5 text-xs text-slate-500 underline hover:text-slate-700"
+                    >
+                      <Trash2 className="size-3.5" /> Remover ficheiro
+                    </button>
+                  )}
                   <div className="space-y-1.5">
-                    <Label htmlFor="co-name">Nome completo</Label>
-                    <Input
-                      id="co-name"
-                      className="bg-white/5 border-white/10"
-                      value={buyer.name}
-                      onChange={(e) => setBuyer({ ...buyer, name: e.target.value })}
-                      placeholder="Ex.: Joao Silva"
-                      autoComplete="name"
+                    <label htmlFor="payment-date" className="text-sm font-medium text-slate-700">
+                      Data do pagamento
+                    </label>
+                    <input
+                      id="payment-date"
+                      type="date"
+                      value={paymentDate}
+                      onChange={(e) => setPaymentDate(e.target.value)}
+                      className={INPUT}
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="co-email">Email</Label>
-                      <Input
-                        id="co-email"
-                        type="email"
-                        className="bg-white/5 border-white/10"
-                        value={buyer.email}
-                        onChange={(e) => setBuyer({ ...buyer, email: e.target.value })}
-                        placeholder="tu@email.com"
-                        autoComplete="email"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="co-phone">Telefone / WhatsApp</Label>
-                      <Input
-                        id="co-phone"
-                        type="tel"
-                        className="bg-white/5 border-white/10"
-                        value={buyer.phone}
-                        onChange={(e) => setBuyer({ ...buyer, phone: e.target.value })}
-                        placeholder="+244 9XX XXX XXX"
-                        autoComplete="tel"
-                      />
-                    </div>
-                  </div>
+                  <button
+                    type="submit"
+                    disabled={sendingProof || !proofPreview}
+                    className="h-14 w-full rounded-xl bg-emerald-600 text-base font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    {sendingProof ? 'A enviar comprovativo…' : 'Enviar comprovativo'}
+                  </button>
+                </form>
+              </div>
+            ) : (
+              /* ===== ETAPA 1: dados do comprador + order bumps + CTA ===== */
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void createOrder()
+                }}
+                className="space-y-4 pt-6"
+              >
+                {product.countdownEnabled && (
+                  <CountdownBanner
+                    label={stage1.label}
+                    expired={stage1.expired}
+                    text={
+                      stage1.expired
+                        ? 'A oferta desta página pode terminar a qualquer momento.'
+                        : 'A tua vaga está reservada por tempo limitado.'
+                    }
+                  />
+                )}
+
+                <h2 className="text-xl font-bold font-manrope">Seus Dados</h2>
+                <input
+                  aria-label="Nome completo"
+                  placeholder="Nome completo"
+                  required
+                  autoComplete="name"
+                  value={buyer.name}
+                  onChange={(e) => setBuyer({ ...buyer, name: e.target.value })}
+                  className={INPUT}
+                />
+                <div className="flex h-14 items-center rounded-xl border border-slate-200 bg-white px-5 focus-within:ring-2 focus-within:ring-[#ef233c]">
+                  <span className="mr-3 shrink-0 text-base">🇦🇴 +244</span>
+                  <input
+                    aria-label="Telefone"
+                    type="tel"
+                    required
+                    inputMode="numeric"
+                    autoComplete="tel-national"
+                    placeholder="900 000 000"
+                    className="h-full w-full bg-transparent text-base outline-none placeholder:text-slate-400"
+                    value={buyer.phone}
+                    onChange={(e) => setBuyer({ ...buyer, phone: e.target.value.replace(/[^0-9 ]/g, '').slice(0, 11) })}
+                  />
                 </div>
+                <input
+                  aria-label="Email"
+                  placeholder="Email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={buyer.email}
+                  onChange={(e) => setBuyer({ ...buyer, email: e.target.value })}
+                  className={INPUT}
+                />
 
                 {product.showBumps !== false && bumps.length > 0 && (
-                  <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 space-y-3">
-                    <h2 className="font-semibold font-manrope text-white">Aproveite e adicione:</h2>
-                    {bumps.map((b) => (
-                      <label
-                        key={b.id}
-                        className="flex items-start gap-3 rounded-lg border border-white/10 p-4 cursor-pointer hover:border-[#ef233c]/50 transition-colors"
-                      >
-                        <Checkbox
-                          className="mt-1 border-white/30 data-[state=checked]:bg-[#ef233c] data-[state=checked]:border-[#ef233c]"
-                          checked={selectedBumps.has(b.id)}
-                          onCheckedChange={(v) => {
-                            const next = new Set(selectedBumps)
-                            if (v) next.add(b.id)
-                            else next.delete(b.id)
-                            setSelectedBumps(next)
-                          }}
-                        />
-                        <div className="flex-1">
-                          <div className="flex items-center justify-between gap-3">
-                            <span className="text-sm font-semibold text-white font-manrope">{b.title}</span>
-                            <span className="text-sm font-bold text-[#ef233c]">{kz(b.priceKz)}</span>
-                          </div>
-                          {b.description && <p className="text-xs text-zinc-400 mt-0.5">{b.description}</p>}
-                        </div>
-                      </label>
-                    ))}
+                  <div className="space-y-3 pt-2">
+                    <p className="font-bold">🔥 Aproveite e adicione:</p>
+                    {bumps.map((b) => {
+                      const sel = selectedBumps.has(b.id)
+                      return (
+                        <label
+                          key={b.id}
+                          className={`relative block cursor-pointer rounded-2xl border-2 border-dashed p-5 transition-colors ${
+                            sel ? 'border-[#ef233c] bg-[#ef233c]/10' : 'border-[#ef233c]/40 bg-[#ef233c]/5'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="sr-only"
+                            checked={sel}
+                            onChange={() => {
+                              const next = new Set(selectedBumps)
+                              if (sel) next.delete(b.id)
+                              else next.add(b.id)
+                              setSelectedBumps(next)
+                            }}
+                          />
+                          <span
+                            className={`absolute right-5 top-5 grid size-6 place-items-center rounded-full border-2 ${
+                              sel ? 'border-[#ef233c] bg-[#ef233c] text-white' : 'border-slate-300 bg-white'
+                            }`}
+                          >
+                            {sel && <Check className="size-4" />}
+                          </span>
+                          <span className="text-xs font-bold uppercase tracking-wide text-[#ef233c]">Oferta especial</span>
+                          <span className="mt-3 flex gap-3">
+                            <span className="min-w-0 pr-6">
+                              <span className="block font-bold uppercase">{b.title}</span>
+                              <span className="mt-1 block text-sm text-slate-600">
+                                {b.description || 'Oferta complementar exclusiva'}
+                              </span>
+                              <span className="mt-2 block text-lg font-bold text-[#ef233c]">
+                                + {kz(b.priceKz)}{' '}
+                                <span className="text-xs font-normal text-slate-500">adicionar</span>
+                              </span>
+                            </span>
+                          </span>
+                          <span className="mt-2 block text-center text-sm text-[#ef233c]">
+                            {sel ? 'Adicionado ao pedido' : 'Toque para adicionar ao pedido'}
+                          </span>
+                        </label>
+                      )
+                    })}
                   </div>
                 )}
 
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 space-y-3">
-                  <h2 className="font-semibold font-manrope text-white">Metodo de pagamento</h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {PROVIDERS.map((p) => (
-                      <button
-                        key={p.id}
-                        onClick={() => setProvider(p.id)}
-                        className={`rounded-xl border p-4 text-left transition-all ${
-                          provider === p.id
-                            ? 'border-[#ef233c] bg-[#ef233c]/10'
-                            : 'border-white/10 bg-white/[0.02] hover:border-white/30'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                          <Banknote className="w-4 h-4 text-[#ef233c]" />
-                          {p.label}
-                        </div>
-                        <div className="text-[11px] text-zinc-500 mt-1">{p.hint}</div>
-                      </button>
-                    ))}
+                <div className="border-t border-slate-200 pt-5">
+                  <div className="flex items-center justify-between rounded-2xl bg-slate-100 px-5 py-5">
+                    <span className="font-semibold">Total a pagar:</span>
+                    <span className="text-2xl font-bold text-[#ef233c]">{kz(totalKz)}</span>
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 flex flex-wrap items-center justify-between gap-3">
-                  {product.badgeText ? (
-                    <span className="flex items-center gap-2 text-xs text-zinc-300">
-                      <BadgeCheck className="w-4 h-4 text-[#ef233c]" /> {product.badgeText}
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-2 text-xs text-zinc-300">
-                      <ShieldCheck className="w-4 h-4 text-[#ef233c]" /> Compra protegida pela RIVO
-                    </span>
-                  )}
-                  {product.guaranteeText && (
-                    <span className="flex items-center gap-2 text-xs text-zinc-300">
-                      <CheckCircle2 className="w-4 h-4 text-[#ef233c]" /> {product.guaranteeText}
-                    </span>
-                  )}
+                <p className="text-center text-slate-500">Escolha o método de pagamento</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {PROVIDERS.map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      onClick={() => setProvider(p.id)}
+                      className={`rounded-lg border p-3 text-left text-sm ${
+                        provider === p.id ? 'border-[#ef233c] bg-[#ef233c]/10' : 'border-slate-200'
+                      }`}
+                    >
+                      <span className="font-semibold">{p.label}</span>
+                      <span className="block text-xs text-slate-500">Entidade {p.entity}</span>
+                    </button>
+                  ))}
                 </div>
-              </div>
 
-              {/* Right: sticky order summary (KuboPay style) */}
-              <aside className="lg:sticky lg:top-24 space-y-4">
-                <div className="rounded-2xl border border-[#ef233c]/40 bg-[#ef233c]/[0.06] p-6 space-y-4">
-                  <h2 className="font-semibold font-manrope text-white">Resumo do pedido</h2>
-                  {product.coverUrl && product.coverUrl.startsWith('data:image') ? (
-                    <img src={product.coverUrl} alt={`Capa de ${product.title}`} className="w-full h-32 object-cover rounded-xl border border-white/10" />
-                  ) : null}
-                  <div className="space-y-2 text-sm">
-                    <div className="flex justify-between text-zinc-300">
-                      <span className="truncate pr-2">{product.title}</span>
-                      <span>{kz(productKz)}</span>
-                    </div>
-                    {exitApplied && (
-                      <div className="flex justify-between text-[#ef233c]">
-                        <span>Desconto de saida (50%)</span>
-                        <span>-{kz(Math.ceil(baseProductKz * 0.5))}</span>
-                      </div>
+                <button
+                  type="submit"
+                  disabled={creating || !canPay}
+                  className="flex w-full items-center justify-center gap-3 rounded-2xl px-5 py-4 text-left text-white transition disabled:opacity-60"
+                  style={{ backgroundColor: '#ef233c' }}
+                >
+                  <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-white/90 text-[#ef233c]">
+                    <Smartphone className="size-6" />
+                  </span>
+                  <span>
+                    <span className="block text-lg font-bold">
+                      {creating ? 'A gerar referência…' : 'Pagamento por Referência'}
+                    </span>
+                    <span className="block text-sm text-white/80">{providerMeta.hint}</span>
+                  </span>
+                </button>
+                {!canPay && <p className="text-center text-sm text-slate-400">Preencha os campos acima para continuar</p>}
+
+                {(product.badgeText || product.guaranteeText) && (
+                  <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 pt-1 text-xs text-slate-500">
+                    {product.badgeText && (
+                      <span className="flex items-center gap-1.5">
+                        <BadgeCheck className="size-3.5 text-[#ef233c]" /> {product.badgeText}
+                      </span>
                     )}
-                    {bumps
-                      .filter((b) => selectedBumps.has(b.id))
-                      .map((b) => (
-                        <div key={b.id} className="flex justify-between text-zinc-400">
-                          <span className="truncate pr-2">Bump: {b.title}</span>
-                          <span>{kz(b.priceKz)}</span>
-                        </div>
-                      ))}
-                    <div className="border-t border-white/10 pt-3 flex justify-between text-white font-bold font-manrope text-lg">
-                      <span>Total</span>
-                      <span>{kz(totalKz)}</span>
-                    </div>
+                    {product.guaranteeText && (
+                      <span className="flex items-center gap-1.5">
+                        <CheckCircle2 className="size-3.5 text-[#ef233c]" /> {product.guaranteeText}
+                      </span>
+                    )}
                   </div>
+                )}
+              </form>
+            )}
 
-                  <ShinyCta
-                    className="w-full justify-center"
-                    onClick={() => {
-                      if (buyer.name.trim().length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer.email)) {
-                        toast({ title: 'Preenche o teu nome e email para continuar', variant: 'destructive' })
-                        return
-                      }
-                      void createOrder()
-                    }}
-                  >
-                    {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Gerar referencia <ArrowRight className="w-4 h-4" /></>}
-                  </ShinyCta>
-                  <p className="text-[10px] text-zinc-500 leading-relaxed">
-                    Ao continuar, declaro que concordo que a RIVO processa este pedido em nome do vendedor e nao e
-                    responsavel pelo conteudo do produto. A encomenda so e aprovada depois de o vendedor confirmar o
-                    pagamento.
-                  </p>
-                </div>
-              </aside>
+            {/* Nota legal + assinatura da plataforma (copia da KuboPay) */}
+            <p className="mt-6 px-2 text-center text-sm leading-6 text-slate-500">
+              Ao continuar, declaro que concordo que a RIVO processa este pedido em nome do vendedor e não é responsável
+              pelo conteúdo do produto. A encomenda só é aprovada depois de o vendedor confirmar o pagamento; o envio do
+              comprovativo, por si só, não confirma a compra.
+            </p>
+            <p className="mt-5 text-center text-xs text-slate-500">Checkout processado pela RIVO.</p>
+          </div>
+        </div>
+
+        {/* Oferta de saida (copia da KuboPay) */}
+        {exitShown && !order && (
+          <div
+            className="fixed inset-0 z-[100] grid place-items-center bg-black/65 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="exit-offer-title"
+          >
+            <div className="w-full max-w-md rounded-3xl bg-white p-6 text-center text-slate-900 shadow-2xl">
+              <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">Oferta especial</p>
+              <h2 id="exit-offer-title" className="mt-2 text-2xl font-bold font-manrope">
+                Espera! Temos uma oferta para ti.
+              </h2>
+              <p className="mt-3 text-sm text-slate-600">Antes de sair, aproveita 50% de desconto nesta compra.</p>
+              <div className="my-5 rounded-2xl bg-emerald-50 p-4">
+                <p className="text-sm text-emerald-800">Desconto exclusivo</p>
+                <p className="text-4xl font-black text-emerald-700">50% OFF</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void acceptExit()}
+                className="h-12 w-full rounded-xl px-4 font-bold text-white"
+                style={{ backgroundColor: '#ef233c' }}
+              >
+                Quero aproveitar 50% de desconto
+              </button>
+              <button type="button" onClick={declineExit} className="mt-4 text-sm text-slate-500 underline">
+                Não, obrigado. Continuar sem desconto.
+              </button>
             </div>
           </div>
         )}
-      </main>
-
-      <ExitOfferDialog open={exitShown && !order} onOpenChange={setExitShown} onAccept={acceptExit} />
-      <AppFooter />
-    </div>
+      </div>
+    </main>
   )
 }
 
@@ -706,6 +815,7 @@ type OrderStatus = {
     reference: string
     totalKz: number
     proofName: string | null
+    paymentDate: string | null
     rejectReason: string | null
     createdAt: string
     buyerName: string
@@ -756,7 +866,7 @@ export function OrderStatusView({ orderId, onHome }: { orderId: string; onHome: 
 
   const steps = [
     { id: 'PENDING', label: 'Encomenda registada' },
-    { id: 'PROOF_SENT', label: 'Comprovativo em analise' },
+    { id: 'PROOF_SENT', label: 'Comprovativo em análise' },
     { id: 'APPROVED', label: 'Pagamento aprovado' },
   ]
   const activeStep = status
@@ -765,141 +875,174 @@ export function OrderStatusView({ orderId, onHome }: { orderId: string; onHome: 
       : steps.findIndex((s) => s.id === status.order.status)
     : 0
 
-  return (
-    <div className="min-h-screen flex flex-col relative z-10">
-      <RivoBackground dim />
-      <header className="sticky top-0 z-40 px-4 pt-4">
-        <div className="max-w-2xl mx-auto flex items-center justify-between bg-black/60 backdrop-blur-xl border border-white/10 rounded-full px-5 py-2.5">
-          <button onClick={onHome} className="flex items-center gap-2 text-sm text-zinc-400 hover:text-white transition-colors">
-            <ArrowLeft className="w-4 h-4" /> Inicio
-          </button>
-          <Logo size="sm" />
-          <span className="text-[11px] text-zinc-500">Estado da encomenda</span>
-        </div>
-      </header>
+  const headline =
+    status?.order.status === 'APPROVED'
+      ? 'Pagamento aprovado'
+      : status?.order.status === 'REJECTED'
+        ? 'Pagamento não confirmado'
+        : 'Recebemos a tua encomenda'
 
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 sm:px-6 py-8">
+  return (
+    <main className="min-h-screen bg-slate-50 px-3 py-5 text-slate-900 [color-scheme:light] sm:py-10">
+      <div className="mx-auto max-w-xl">
+        <div className="mb-5 flex items-center justify-between">
+          <button
+            onClick={onHome}
+            className="flex items-center gap-2 text-sm text-slate-500 transition-colors hover:text-slate-900"
+          >
+            <ArrowLeft className="size-4" /> Voltar
+          </button>
+          <LightLogo />
+        </div>
+
         {error ? (
-          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-10 text-center">
-            <p className="text-zinc-300">{error}</p>
-            <Button variant="outline" className="mt-4 border-white/10 bg-white/5 text-white" onClick={onHome}>
+          <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+            <p className="text-slate-700">{error}</p>
+            <button
+              type="button"
+              onClick={onHome}
+              className="mt-4 inline-flex h-11 items-center rounded-xl bg-slate-900 px-5 text-sm font-semibold text-white hover:bg-slate-800"
+            >
               Voltar
-            </Button>
+            </button>
           </div>
         ) : !status ? (
-          <div className="flex items-center justify-center py-24 text-zinc-500">
-            <Loader2 className="w-6 h-6 animate-spin" />
+          <div className="flex items-center justify-center py-24 text-slate-400">
+            <Loader2 className="size-6 animate-spin" />
           </div>
         ) : (
-          <div className="space-y-6">
-            <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-xs uppercase tracking-widest text-zinc-500 mb-1">Encomenda #{status.order.number}</p>
-                  <h1 className="text-xl font-bold font-manrope text-white">{status.product.title}</h1>
-                  <p className="text-sm text-zinc-400 mt-1">
-                    por {status.sellerName} &middot; {fmtDateTime(status.order.createdAt)}
+          <div className="space-y-5">
+            <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex items-center justify-center gap-2 bg-slate-900 py-3 text-base font-bold text-white">
+                <Lock className="size-5" /> Estado da encomenda
+              </div>
+              <div className="p-5 sm:p-7">
+                <div className="text-center">
+                  {status.order.status === 'APPROVED' ? (
+                    <CheckCircle2 className="mx-auto size-12 text-emerald-600" />
+                  ) : status.order.status === 'REJECTED' ? (
+                    <XCircle className="mx-auto size-12 text-red-600" />
+                  ) : (
+                    <UploadCloud className="mx-auto size-12 text-[#ef233c]" />
+                  )}
+                  <h1 className="mt-5 text-3xl font-bold font-manrope">{headline}</h1>
+                  <p className="mt-3 text-slate-500">
+                    Número: <span className="font-mono font-semibold text-slate-900">#{status.order.number}</span>
+                  </p>
+                  <p className="mx-auto mt-2 max-w-md text-sm text-slate-500">
+                    {status.order.status === 'APPROVED'
+                      ? 'O teu produto já está disponível abaixo.'
+                      : status.order.status === 'REJECTED'
+                        ? status.order.rejectReason ?? 'Contacta o vendedor.'
+                        : 'O comprovativo aguarda validação do vendedor. Guarda esta página: depois da aprovação, o teu produto fica disponível aqui.'}
                   </p>
                 </div>
-                <div className="text-right">
-                  <p className="text-xs uppercase tracking-widest text-zinc-500 mb-1">Total</p>
-                  <p className="text-xl font-bold font-manrope text-white">{kz(status.order.totalKz)}</p>
-                </div>
-              </div>
 
-              <div className="mt-6 space-y-1">
-                {status.order.status === 'REJECTED' ? (
-                  <div className="rounded-lg border border-red-900 bg-red-950/40 p-4 text-sm text-red-200">
-                    <p className="font-semibold mb-1">Pagamento nao confirmado.</p>
-                    <p>{status.order.rejectReason ?? 'Contacta o vendedor.'}</p>
+                <div className="mt-6 flex gap-4 border-b border-slate-200 pb-6">
+                  {status.product.coverUrl ? (
+                    <img
+                      src={status.product.coverUrl}
+                      alt={`Capa de ${status.product.title}`}
+                      className="size-16 shrink-0 rounded-xl object-cover shadow-md"
+                    />
+                  ) : (
+                    <div className="grid size-16 shrink-0 place-items-center rounded-xl bg-slate-100">
+                      <Package className="size-6 text-slate-400" />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-bold font-manrope">{status.product.title}</p>
+                    <p className="mt-1 text-sm text-slate-500">
+                      por {status.sellerName} &middot; {fmtDateTime(status.order.createdAt)}
+                    </p>
                   </div>
-                ) : (
-                  steps.map((s, i) => {
-                    const done = i <= activeStep
-                    const current = i === activeStep
-                    return (
-                      <div key={s.id} className="flex items-center gap-3">
-                        <span
-                          className={`w-6 h-6 rounded-full flex items-center justify-center border ${
-                            done ? 'bg-[#ef233c] border-[#ef233c] text-white' : 'border-white/20 text-zinc-600'
-                          }`}
-                        >
-                          {done ? <Check className="w-3.5 h-3.5" /> : <span className="text-[10px]">{i + 1}</span>}
-                        </span>
-                        <span className={`text-sm ${current ? 'text-white font-semibold font-manrope' : done ? 'text-zinc-300' : 'text-zinc-600'}`}>
-                          {s.label}
-                          {current && status.order.status === 'PENDING' && ' — falta enviar o comprovativo'}
-                          {current && status.order.status === 'PROOF_SENT' && ' — a verificar o pagamento'}
-                        </span>
-                      </div>
-                    )
-                  })
+                  <p className="shrink-0 text-xl font-bold text-[#ef233c]">{kz(status.order.totalKz)}</p>
+                </div>
+
+                {status.order.status !== 'REJECTED' && (
+                  <ol className="mt-6 space-y-2.5">
+                    {steps.map((s, i) => {
+                      const done = i <= activeStep
+                      return (
+                        <li key={s.id} className="flex gap-3 text-sm text-slate-600">
+                          <span
+                            className={`grid size-6 shrink-0 place-items-center rounded-full ${
+                              done ? 'bg-[#ef233c] text-white' : 'bg-slate-200 text-slate-500'
+                            }`}
+                          >
+                            {done ? <Check className="size-3.5" /> : <span className="text-[10px] font-bold">{i + 1}</span>}
+                          </span>
+                          <span className={`pt-0.5 ${done ? 'font-medium text-slate-900' : ''}`}>
+                            {s.label}
+                            {status.order.status === 'PENDING' && i === 1 && ' — falta enviar o comprovativo'}
+                            {status.order.status === 'PROOF_SENT' && i === 1 && ' — a verificar o pagamento'}
+                          </span>
+                        </li>
+                      )
+                    })}
+                  </ol>
+                )}
+
+                {status.order.status === 'PENDING' && (
+                  <div className="mt-5 rounded-xl bg-[#ef233c]/[0.06] p-4 text-sm text-slate-700">
+                    <p className="font-semibold text-slate-900">Falta o comprovativo</p>
+                    <p className="mt-1">
+                      Paga {kz(status.order.totalKz)} com a entidade{' '}
+                      <strong className="font-mono">{status.order.entity}</strong> e referência{' '}
+                      <strong className="font-mono">{status.order.reference}</strong>, depois envia o comprovativo no
+                      link de pagamento original.
+                    </p>
+                  </div>
+                )}
+
+                {status.order.status === 'PROOF_SENT' && status.order.proofName && (
+                  <p className="mt-4 text-center text-xs text-slate-500">Ficheiro enviado: {status.order.proofName}</p>
+                )}
+
+                {status.order.status === 'REJECTED' && (
+                  <div className="mt-5 rounded-xl bg-red-50 p-4 text-sm text-red-700">
+                    <p className="font-semibold">Pagamento não confirmado.</p>
+                    {status.order.rejectReason && <p className="mt-1">{status.order.rejectReason}</p>}
+                  </div>
+                )}
+
+                {status.order.status === 'APPROVED' && deliveryChecked && (
+                  <div className="mt-6 space-y-3">
+                    {delivery?.fileUrl && (
+                      <a
+                        href={delivery.fileUrl}
+                        download={delivery.fileName ?? 'produto'}
+                        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700"
+                      >
+                        <Download className="size-4" /> Descarregar {delivery.fileName ?? 'produto'}
+                      </a>
+                    )}
+                    {delivery?.deliveryLink && (
+                      <a
+                        href={delivery.deliveryLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-emerald-600 text-sm font-semibold text-emerald-700 hover:bg-emerald-50"
+                      >
+                        <ExternalLink className="size-4" /> Aceder ao produto
+                      </a>
+                    )}
+                    {!delivery && (
+                      <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
+                        {deliveryMessage ??
+                          'Pagamento aprovado. O vendedor ainda não associou um ficheiro ou link a este produto — contacta-o.'}
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
-
-            {status.order.status === 'PENDING' && (
-              <div className="rounded-xl border border-[#ef233c]/40 bg-[#ef233c]/[0.06] p-6 text-sm text-zinc-300 space-y-2">
-                <p className="font-semibold text-white font-manrope">Falta o comprovativo</p>
-                <p>
-                  Paga {kz(status.order.totalKz)} com a entidade <strong className="text-white">{status.order.entity}</strong> e
-                  referencia <strong className="text-[#ef233c]">{status.order.reference}</strong>, depois envia o
-                  comprovativo no link de pagamento original.
-                </p>
-              </div>
-            )}
-
-            {status.order.status === 'PROOF_SENT' && (
-              <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6 text-sm text-zinc-300">
-                <p className="flex items-center gap-2 font-semibold text-white font-manrope">
-                  <BadgeCheck className="w-4 h-4 text-[#ef233c]" /> Comprovativo enviado! A verificar o pagamento
-                </p>
-                <p className="mt-2 text-zinc-400">
-                  O comprovativo aguarda validacao do vendedor. Guarda esta pagina: depois da aprovacao, o teu produto
-                  fica disponivel aqui.
-                </p>
-                {status.order.proofName && <p className="mt-2 text-xs text-zinc-600">Ficheiro: {status.order.proofName}</p>}
-              </div>
-            )}
-
-            {status.order.status === 'APPROVED' && deliveryChecked && (
-              <div className="rounded-xl border border-[#ef233c]/40 bg-[#ef233c]/[0.06] p-6">
-                <p className="flex items-center gap-2 font-semibold text-white font-manrope mb-4">
-                  <BadgeCheck className="w-5 h-5 text-[#ef233c]" /> Pagamento aprovado! O teu produto ja esta disponivel.
-                </p>
-                {delivery?.fileUrl && (
-                  <a
-                    href={delivery.fileUrl}
-                    download={delivery.fileName ?? 'produto'}
-                    className="inline-flex items-center gap-2 rounded-lg bg-[#ef233c] hover:bg-red-700 text-white px-5 py-3 text-sm font-bold uppercase tracking-wider font-manrope transition-colors"
-                  >
-                    <Download className="w-4 h-4" /> Descarregar {delivery.fileName ?? 'produto'}
-                  </a>
-                )}
-                {delivery?.deliveryLink && (
-                  <a
-                    href={delivery.deliveryLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 text-white px-5 py-3 text-sm font-bold uppercase tracking-wider font-manrope transition-colors"
-                  >
-                    <ExternalLink className="w-4 h-4" /> Aceder ao produto
-                  </a>
-                )}
-                {!delivery && (
-                  <p className="text-sm text-zinc-400">
-                    {deliveryMessage ??
-                      'Pagamento aprovado. O vendedor ainda nao associou um ficheiro ou link a este produto.'}
-                  </p>
-                )}
-              </div>
-            )}
-
-            <p className="text-[11px] text-zinc-600 text-center">Esta pagina actualiza automaticamente a cada 15 segundos.</p>
+            <p className="text-center text-xs text-slate-500">
+              Esta página actualiza automaticamente a cada 15 segundos.
+            </p>
           </div>
         )}
-      </main>
-      <AppFooter />
-    </div>
+      </div>
+    </main>
   )
 }
