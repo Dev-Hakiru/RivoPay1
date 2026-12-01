@@ -42,7 +42,12 @@ type Provider = 'PAYPAY' | 'EKWANZA'
 const INPUT =
   'h-14 w-full rounded-xl border border-slate-200 bg-white px-5 text-base text-slate-900 outline-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-[#ef233c]'
 
-type FbqFn = (...args: unknown[]) => void
+// Facebook Pixel: função stub com as propriedades padrão do fbevents (queue/loaded/version).
+type FbqFn = ((...args: unknown[]) => void) & {
+  queue?: unknown[][]
+  loaded?: boolean
+  version?: string
+}
 
 function injectPixel(pixelId: string) {
   if (typeof window === 'undefined') return
