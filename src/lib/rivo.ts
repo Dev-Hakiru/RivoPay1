@@ -5,6 +5,7 @@ export const PLANS = [
     priceKz: 5000,
     tagline: 'Para comecares a vender os teus produtos digitais.',
     features: ['Ate 10 produtos no catalogo', 'Checkout por referencia', 'Comprovativos e aprovacoes', 'Suporte por email'],
+    highlight: false,
   },
   {
     id: 'PRO',
@@ -20,6 +21,7 @@ export const PLANS = [
     priceKz: 25000,
     tagline: 'Para operacoes com volume e equipas.',
     features: ['Tudo do plano Pro', 'Webhooks e API', 'Relatorios avancados', 'Onboarding dedicado'],
+    highlight: false,
   },
 ] as const
 
