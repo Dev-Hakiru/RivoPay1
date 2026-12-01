@@ -10,7 +10,7 @@
  *     (SUPABASE_DATABASE_URL / SUPABASE_POOLER_URL).
  *  2. Testa a ligacao ao Supabase (pooler Supavisor e ligacao
  *     direta) e escolhe a primeira rota que funcione.
- *  3. Faz copia de seguranca completa de TODOS os dados locais
+ *  3. Faz copia de segurança completa de TODOS os dados locais
  *     (SQLite) para db/supabase-migration-backup.json.
  *  4. Converte prisma/schema.prisma de sqlite para postgresql e
  *     cria TODAS as tabelas no Supabase (prisma db push).
@@ -253,13 +253,12 @@ async function main() {
   }
 
   // Passo 2 — backup dos dados locais
-  let backup: Record<string, unknown[]>
+  let backup: Record<string, unknown[]> = {}
   try {
-    log('Passo 2/8 — Copia de seguranca dos dados locais (SQLite)...')
+    log('Passo 2/8 — Copia de segurança dos dados locais (SQLite)...')
     const prisma = new PrismaClient()
     backup = {}
     for (const t of TABLES) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const delegate = (prisma as any)[lowerFirst(t)]
       backup[t] = await delegate.findMany()
     }
