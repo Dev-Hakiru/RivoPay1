@@ -1,3 +1,10 @@
+-- RivoPay — DDL completo para Supabase (PostgreSQL), gerado do prisma/schema.prisma.
+-- Tabelas: User, Session, Product, OrderBump, Order, Subscription, SubscriptionPayment,
+--          Integration, Webhook, WebhookDelivery, Notification, AuditLog.
+-- Execucao automatica: bun run supabase:migrate (cria tabelas + copia dados + RLS).
+-- RLS: todas as tabelas ficam com ROW LEVEL SECURITY activado para bloquear o acesso
+-- via API publica (anon key). O servidor (Prisma) continua com acesso total como dono.
+
 -- CreateSchema
 CREATE SCHEMA IF NOT EXISTS "public";
 
@@ -89,6 +96,7 @@ CREATE TABLE "Order" (
     "provider" TEXT NOT NULL DEFAULT 'PAYPAY',
     "entity" TEXT NOT NULL,
     "reference" TEXT NOT NULL,
+    "paymentDate" TEXT,
     "proofName" TEXT,
     "proofUrl" TEXT,
     "utmSource" TEXT,
@@ -261,7 +269,7 @@ ALTER TABLE "AuditLog" ADD CONSTRAINT "AuditLog_actorId_fkey" FOREIGN KEY ("acto
 
 
 -- ============================================================
--- Row Level Security: bloqueia o acesso publico (chave anon/publishable)
+-- Row Level Security (bloqueia o acesso pela API publica do Supabase)
 -- O servidor (Prisma) continua com acesso total como dono das tabelas.
 -- ============================================================
 ALTER TABLE "User" ENABLE ROW LEVEL SECURITY;

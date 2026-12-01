@@ -32,6 +32,7 @@ export async function GET(_req: Request, { params }: Ctx) {
         discountKz: order.discountKz,
         totalKz: order.totalKz,
         proofName: order.proofName,
+        paymentDate: order.paymentDate,
         rejectReason: order.rejectReason,
         createdAt: order.createdAt,
         reviewedAt: order.reviewedAt,
@@ -53,9 +54,11 @@ export async function GET(_req: Request, { params }: Ctx) {
 export async function PATCH(req: Request, { params }: Ctx) {
   try {
     const { id } = await params
-    const body = (await req.json()) as { proofName?: string; proofUrl?: string }
+    const body = (await req.json()) as { proofName?: string; proofUrl?: string; paymentDate?: string }
     const proofName = (body.proofName ?? '').trim().slice(0, 200) || 'comprovativo'
     const proofUrl = body.proofUrl ?? ''
+    // Data do pagamento declarada pelo comprador no checkout (formato YYYY-MM-DD).
+    const paymentDate = /^\d{4}-\d{2}-\d{2}$/.test((body.paymentDate ?? '').trim()) ? body.paymentDate!.trim() : null
 
     if (!proofUrl.startsWith('data:')) return jsonError('Comprovativo invalido.')
     // ~10 MB binary -> ~13.6M base64 chars.
@@ -72,7 +75,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
 
     const updated = await db.order.update({
       where: { id },
-      data: { status: 'PROOF_SENT', proofName, proofUrl },
+      data: { status: 'PROOF_SENT', proofName, proofUrl, paymentDate },
     })
 
     await db.notification.create({

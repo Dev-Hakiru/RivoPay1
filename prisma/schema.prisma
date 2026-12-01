@@ -98,6 +98,7 @@ model Order {
   provider      String    @default("PAYPAY") // PAYPAY | EKWANZA (MULTICAIXA kept only for legacy rows)
   entity        String
   reference     String
+  paymentDate   String?   // declarado pelo comprador no checkout (data do pagamento no comprovativo)
   proofName     String?
   proofUrl      String?
   utmSource     String?
