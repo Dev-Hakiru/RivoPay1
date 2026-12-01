@@ -1,15 +1,14 @@
 'use client'
 
-// Checkout público do RivoPay — cópia 1:1 do checkout da KuboPay (kubopay.online):
-// cartão único max-w-xl sobre fundo claro (slate-50), faixa escura "Pagamento por
-// referência", "Seus Dados" com telefone +244 fixo, order bumps tracejados, botão
-// único grande "Pagamento por Referência", painel Entidade/Referência, "Como pagar"
-// numerado, zona de envio do comprovativo (verde) com data do pagamento e oferta de
-// saída (50% OFF). Identidade RivoPay: vermelho #ef233c (em vez do violeta da
-// KuboPay) + font-manrope. Sem seletor de provedor (o comprador não escolhe — igual
-// à KuboPay); a entidade (PayPay 10116 / E-Kwanza 525) vem da configuração do
-// produto e a referência manual é aplicada sem titular. Countdown de reserva
-// (countdownMinutes) igual à KuboPay, sem qualquer referência ao Multicaixa.
+// Checkout público do RivoPay: cartão único max-w-xl sobre fundo claro (slate-50),
+// faixa escura "Pagamento por referência", "Seus Dados" com telefone +244 fixo,
+// order bumps tracejados, botão único grande "Pagamento por Referência", painel
+// Entidade/Referência, "Como pagar" numerado, zona de envio do comprovativo (verde)
+// com data do pagamento e oferta de saída (50% OFF). Identidade RivoPay: vermelho
+// #ef233c + font-manrope. Sem seletor de provedor (o comprador não escolhe); a
+// entidade (PayPay 10116 / E-Kwanza 525) vem da configuração do produto e a
+// referência manual é aplicada sem titular. Countdown de reserva (countdownMinutes)
+// limita o tempo de validade da referência gerada.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -39,7 +38,7 @@ import { useToast } from '@/hooks/use-toast'
 
 type Provider = 'PAYPAY' | 'EKWANZA'
 
-// Estilo dos inputs (igual ao da KuboPay, com o vermelho RivoPay no focus ring).
+// Estilo dos inputs, com o vermelho RivoPay no focus ring.
 const INPUT =
   'h-14 w-full rounded-xl border border-slate-200 bg-white px-5 text-base text-slate-900 outline-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-[#ef233c]'
 
@@ -102,7 +101,7 @@ function LightLogo() {
   )
 }
 
-// Contagem decrescente de reserva (copia da KuboPay): MM:SS.
+// Contagem decrescente de reserva da referência: MM:SS.
 function fmtCountdown(msLeft: number): string {
   const total = Math.max(0, Math.floor(msLeft / 1000))
   const m = Math.floor(total / 60)
@@ -165,7 +164,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
     }
   }, [productId])
 
-  // Exit-intent (copia da KuboPay): cursor sai pelo topo OU tecla "voltar"
+  // Exit-intent: cursor sai pelo topo OU tecla "voltar"
   // antes de existir encomenda. Um estado guard no historico segura a saida
   // para conseguir mostrar a oferta de 50%; "Nao, obrigado" consome o guard.
   useEffect(() => {
@@ -188,7 +187,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
     window.addEventListener('popstate', onPop)
     return () => {
       document.removeEventListener('mouseleave', onLeave)
-      window.removeEventListener('popstate', onPop)
+      document.removeEventListener('popstate', onPop)
     }
   }, [product, order, exitShown, exitClosed])
 
@@ -215,7 +214,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
   const phoneDigits = buyer.phone.replace(/\D/g, '')
   const canPay = buyer.name.trim().length >= 2 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer.email) && phoneDigits.length >= 9
 
-  // Igual à KuboPay: o comprador não escolhe o provedor. A entidade vem da
+  // O comprador não escolhe o provedor. A entidade vem da
   // configuração do produto (PayPay 10116 por omissão; E-Kwanza 525 quando o
   // produto só tem referência manual do E-Kwanza).
   const provider: Provider =
@@ -224,7 +223,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
       : 'PAYPAY'
   const providerName = provider === 'EKWANZA' ? 'E-Kwanza' : 'PayPay'
 
-  // Countdown de reserva (copia da KuboPay): a referência fica reservada durante
+  // Countdown de reserva: a referência fica reservada durante
   // os minutos configurados pelo produtor. Ao expirar, o comprador gera uma nova.
   const countdownMinutes =
     product?.countdownEnabled && (product.countdownMinutes ?? 0) > 0 ? (product.countdownMinutes as number) : null
@@ -316,7 +315,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
         paymentDate: paymentDate || null,
       })
       fireFbq('Purchase', { value: order.totalKz, currency: 'AOA' }, `order-${order.id}`)
-      // Igual à KuboPay: após o envio, o comprador é levado à página da encomenda.
+      // Após o envio, o comprador é levado à página da encomenda.
       window.location.assign(`/o/${order.id}`)
     } catch (e) {
       toast({ title: 'Erro ao enviar comprovativo', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
@@ -365,7 +364,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
           </div>
 
           <div className="p-5 sm:p-7">
-            {/* Cabeçalho do produto (copia da KuboPay) */}
+            {/* Cabeçalho do produto */}
             <div className="flex gap-4 border-b border-slate-200 pb-6">
               {product.coverUrl ? (
                 <img
@@ -399,7 +398,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                   <p className="text-2xl font-bold text-[#ef233c]">{kz(order.totalKz)}</p>
                 </div>
 
-                {/* Countdown de reserva (copia da KuboPay) */}
+                {/* Countdown de reserva */}
                 {msLeft !== null && (
                   <div
                     className={`rounded-2xl border p-5 text-center ${
@@ -442,7 +441,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                   </div>
                 )}
 
-                {/* Painel Entidade / Referência (copia da KuboPay, violeta -> RivoPay) */}
+                {/* Painel Entidade / Referência (vermelho RivoPay) */}
                 <div className="grid grid-cols-2 gap-3 rounded-2xl bg-[#ef233c]/[0.06] p-5">
                   <div>
                     <span className="text-xs text-slate-500">Entidade</span>
@@ -458,7 +457,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                   </div>
                 </div>
 
-                {/* Como pagar (copia da KuboPay) */}
+                {/* Como pagar */}
                 <div>
                   <h2 className="font-semibold font-manrope">Como pagar</h2>
                   <ol className="mt-3 space-y-2.5">
@@ -476,7 +475,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                   )}
                 </div>
 
-                {/* Envio do comprovativo (zona verde, copia da KuboPay) */}
+                {/* Envio do comprovativo (zona verde) */}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault()
@@ -668,7 +667,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
               </form>
             )}
 
-            {/* Nota legal + assinatura da plataforma (copia da KuboPay) */}
+            {/* Nota legal + assinatura da plataforma */}
             <p className="mt-6 px-2 text-center text-sm leading-6 text-slate-500">
               Ao continuar, declaro que concordo que a RivoPay processa este pedido em nome do vendedor e não é
               responsável pelo conteúdo do produto. A encomenda só é aprovada depois de o vendedor confirmar o
@@ -678,7 +677,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
           </div>
         </div>
 
-        {/* Oferta de saida (copia da KuboPay) */}
+        {/* Oferta de saída */}
         {exitShown && !order && (
           <div
             className="fixed inset-0 z-[100] grid place-items-center bg-black/65 p-4"
