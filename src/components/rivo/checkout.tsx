@@ -187,7 +187,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
     window.addEventListener('popstate', onPop)
     return () => {
       document.removeEventListener('mouseleave', onLeave)
-      document.removeEventListener('popstate', onPop)
+      window.removeEventListener('popstate', onPop)
     }
   }, [product, order, exitShown, exitClosed])
 
