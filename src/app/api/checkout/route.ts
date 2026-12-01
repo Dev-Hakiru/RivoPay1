@@ -118,6 +118,7 @@ export async function POST(req: Request) {
         bumpKz: order.bumpKz,
         discountKz: order.discountKz,
         totalKz: order.totalKz,
+        createdAt: order.createdAt,
       },
     })
   } catch (err) {

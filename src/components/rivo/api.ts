@@ -293,6 +293,7 @@ export type CreatedOrder = {
   bumpKz: number
   discountKz: number
   totalKz: number
+  createdAt: string
 }
 
 async function readError(res: Response): Promise<string> {
