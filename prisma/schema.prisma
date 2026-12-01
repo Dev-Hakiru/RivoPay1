@@ -4,7 +4,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -95,7 +95,7 @@ model Order {
   discountKz    Int       @default(0)
   totalKz       Int       @default(0)
   status        String    @default("PENDING") // PENDING | PROOF_SENT | APPROVED | REJECTED
-  provider      String    @default("PAYPAY") // PAYPAY | EKWANZA (MULTICAIXA kept only for legacy rows)
+  provider      String    @default("PAYPAY") // PAYPAY | EKWANZA
   entity        String
   reference     String
   paymentDate   String?   // declarado pelo comprador no checkout (data do pagamento no comprovativo)

@@ -1,6 +1,6 @@
 # RIVO — Vende mais. Gere tudo num so lugar.
 
-Plataforma SaaS para venda de produtos digitais em Angola, inspirada no modelo KuboPay: checkout por referencia (PayPay / E-Kwanza), comprovativo manual, aprovacao pelo vendedor e entrega automatica — sem comissao por venda, apenas mensalidade.
+Plataforma SaaS para venda de produtos digitais em Angola: checkout por referencia (PayPay / E-Kwanza), comprovativo manual, aprovacao pelo vendedor e entrega automatica — sem comissao por venda, apenas mensalidade.
 
 ## Stack
 
