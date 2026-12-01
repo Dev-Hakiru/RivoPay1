@@ -80,7 +80,7 @@ export async function PUT(req: Request) {
 }
 
 export async function POST(req: Request) {
-  // Test connection: reports which providers have data.
+  // Test connection: records an audit entry and reports which providers have data.
   try {
     const user = await requireUser()
     const body = (await req.json()) as { provider?: string }

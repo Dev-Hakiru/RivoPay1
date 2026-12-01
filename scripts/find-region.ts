@@ -20,7 +20,6 @@ async function probe(region: string) {
     connectionTimeoutMillis: 6000,
     ssl: { rejectUnauthorized: false },
   })
-  c.on('error', () => {})
   try {
     await c.connect()
     await c.end()
