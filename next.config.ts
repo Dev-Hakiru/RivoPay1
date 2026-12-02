@@ -23,7 +23,10 @@ if (!process.env.DATABASE_URL?.startsWith("postgres")) {
 }
 
 const nextConfig: NextConfig = {
-  output: "standalone",
+  // "standalone" serves self-hosted deploys (VPS/Z.ai). Netlify's Next runtime
+  // packages the build itself and ignores standalone output, so it's skipped
+  // there to keep the bundle clean.
+  output: process.env.NETLIFY ? undefined : "standalone",
   /* config options here */
   typescript: {
     ignoreBuildErrors: true,

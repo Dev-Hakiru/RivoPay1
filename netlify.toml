@@ -1,0 +1,11 @@
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# O runtime oficial da Netlify para Next.js empacota SSR + rotas de API como
+# uma Netlify Function automaticamente.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"

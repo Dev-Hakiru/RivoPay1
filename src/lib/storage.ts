@@ -1,14 +1,20 @@
-import { mkdir, appendFile, rename, readFile, writeFile, unlink, stat } from 'fs/promises'
+import { readFile } from 'fs/promises'
 import { randomBytes } from 'crypto'
 import path from 'path'
+import { db } from '@/lib/db'
 
-// Uploaded files live on disk (NOT in the DB). The DB only stores short
-// `/api/files/<id>` paths. This keeps every JSON payload small — giant data
-// URLs in the request body were what caused the 502 on product save.
+// Uploaded files (covers, banners, delivery files, payment proofs) are stored
+// in Postgres (Supabase) as bytea so the platform works on ANY host —
+// including serverless (Netlify/Vercel) where the filesystem is read-only.
+// Product/order records only ever store short `/api/files/<id>` paths, keeping
+// every JSON payload small — giant data URLs in the request body were what
+// caused the 502 on product save.
+//
+// Chunked upload protocol buffers <=1 MB chunks in StoredFileChunk rows and
+// concatenates them into StoredFile.data on finish. Legacy disk uploads (old
+// sandbox builds) remain readable via the disk fallback in readStoredFile().
 
 export const UPLOADS_DIR = path.join(process.cwd(), 'uploads')
-const TMP_DIR = path.join(UPLOADS_DIR, 'tmp')
-
 const META_EXT = '.meta.json'
 
 export type UploadKind = 'IMAGE' | 'PRODUCT_FILE'
@@ -21,10 +27,6 @@ export type FileMeta = {
   size: number
   ownerId: string
   createdAt: number
-}
-
-async function ensureDirs() {
-  await mkdir(TMP_DIR, { recursive: true })
 }
 
 function safeId(id: string): string {
@@ -58,93 +60,126 @@ export async function initUpload(opts: {
   mime: string
   size: number
 }): Promise<string> {
-  await ensureDirs()
   const id = randomBytes(16).toString('hex')
-  const meta: FileMeta = {
-    id,
-    kind: opts.kind,
-    fileName: opts.fileName.replace(/[\r\n]/g, '').slice(0, 200),
-    mime: opts.mime.slice(0, 120),
-    size: opts.size,
-    ownerId: opts.ownerId,
-    createdAt: Date.now(),
-  }
-  await writeFile(path.join(TMP_DIR, id + META_EXT), JSON.stringify(meta), 'utf8')
-  await writeFile(path.join(TMP_DIR, id + '.part'), Buffer.alloc(0))
+  await db.storedFile.create({
+    data: {
+      id,
+      kind: opts.kind,
+      fileName: opts.fileName.replace(/[\r\n]/g, '').slice(0, 200),
+      mime: opts.mime.slice(0, 120),
+      size: 0,
+      ownerId: opts.ownerId,
+      storageName: id, // provisional; renamed to <id><ext> on finish
+      status: 'PENDING',
+    },
+  })
+  // Housekeeping: drop abandoned pending uploads (>24h) so chunks never pile
+  // up in the database. Fire-and-forget; never blocks the init response.
+  void db.storedFile
+    .deleteMany({
+      where: { status: 'PENDING', createdAt: { lt: new Date(Date.now() - 24 * 3600 * 1000) } },
+    })
+    .catch(() => {})
   return id
 }
 
 export async function appendChunk(uploadId: string, base64: string): Promise<number> {
-  await ensureDirs()
   const id = safeId(uploadId)
   if (!id) throw new Error('upload_invalido')
-  const metaPath = path.join(TMP_DIR, id + META_EXT)
-  const partPath = path.join(TMP_DIR, id + '.part')
-  let meta: FileMeta
-  try {
-    meta = JSON.parse(await readFile(metaPath, 'utf8')) as FileMeta
-  } catch {
-    throw new Error('upload_invalido')
-  }
-
   const buf = Buffer.from(base64, 'base64')
   if (buf.length === 0 || buf.length > MAX_CHUNK_BYTES * 2) throw new Error('chunk_invalido')
 
-  let current = 0
-  try {
-    current = (await stat(partPath)).size
-  } catch {
-    // missing part file: restart from zero
-  }
-  if (current + buf.length > limitsFor(meta.kind)) throw new Error('ficheiro_demasiado_grande')
+  const file = await db.storedFile.findUnique({ where: { id } })
+  if (!file || file.status !== 'PENDING') throw new Error('upload_invalido')
 
-  await appendFile(partPath, buf)
-  return current + buf.length
+  const before = await db.storedFileChunk.aggregate({ where: { fileId: id }, _sum: { size: true } })
+  const received = before._sum.size ?? 0
+  if (received + buf.length > limitsFor(file.kind)) throw new Error('ficheiro_demasiado_grande')
+
+  // seq = max+1; the unique [fileId, seq] constraint guards concurrent chunks.
+  let lastError: unknown = null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const maxAgg = await db.storedFileChunk.aggregate({ where: { fileId: id }, _max: { seq: true } })
+    const seq = (maxAgg._max.seq ?? -1) + 1
+    try {
+      await db.storedFileChunk.create({ data: { fileId: id, seq, size: buf.length, data: buf } })
+      lastError = null
+      break
+    } catch (err) {
+      lastError = err
+    }
+  }
+  if (lastError) throw lastError
+
+  const after = await db.storedFileChunk.aggregate({ where: { fileId: id }, _sum: { size: true } })
+  return after._sum.size ?? received + buf.length
 }
 
 export async function finishUpload(uploadId: string): Promise<{ url: string; meta: FileMeta }> {
-  await ensureDirs()
   const id = safeId(uploadId)
   if (!id) throw new Error('upload_invalido')
-  const metaPath = path.join(TMP_DIR, id + META_EXT)
-  const partPath = path.join(TMP_DIR, id + '.part')
-  let meta: FileMeta
-  try {
-    meta = JSON.parse(await readFile(metaPath, 'utf8')) as FileMeta
-  } catch {
-    throw new Error('upload_invalido')
-  }
+  const file = await db.storedFile.findUnique({ where: { id } })
+  if (!file || file.status !== 'PENDING') throw new Error('upload_invalido')
 
-  let size = 0
-  try {
-    size = (await stat(partPath)).size
-  } catch {
-    throw new Error('upload_invalido')
-  }
-  if (size === 0) throw new Error('ficheiro_vazio')
-  if (size > limitsFor(meta.kind)) throw new Error('ficheiro_demasiado_grande')
+  const chunks = await db.storedFileChunk.findMany({ where: { fileId: id }, orderBy: { seq: 'asc' } })
+  const bytes = Buffer.concat(chunks.map((c) => c.data))
+  if (bytes.length === 0) throw new Error('ficheiro_vazio')
+  if (bytes.length > limitsFor(file.kind)) throw new Error('ficheiro_demasiado_grande')
 
-  const finalName = id + safeExt(meta.fileName, meta.mime)
-  await rename(partPath, path.join(UPLOADS_DIR, finalName))
-  const finalMeta: FileMeta = { ...meta, size }
-  await writeFile(path.join(UPLOADS_DIR, finalName + META_EXT), JSON.stringify(finalMeta), 'utf8')
-  await unlink(metaPath).catch(() => {})
-  return { url: `/api/files/${finalName}`, meta: finalMeta }
+  const finalName = id + safeExt(file.fileName, file.mime)
+  await db.storedFile.update({
+    where: { id },
+    data: { storageName: finalName, data: bytes, size: bytes.length, status: 'READY' },
+  })
+  await db.storedFileChunk.deleteMany({ where: { fileId: id } })
+
+  const meta: FileMeta = {
+    id,
+    kind: file.kind as UploadKind,
+    fileName: file.fileName,
+    mime: file.mime,
+    size: bytes.length,
+    ownerId: file.ownerId,
+    createdAt: file.createdAt.getTime(),
+  }
+  return { url: `/api/files/${finalName}`, meta }
 }
 
 export async function abortUpload(uploadId: string): Promise<void> {
   const id = safeId(uploadId)
   if (!id) return
-  await unlink(path.join(TMP_DIR, id + META_EXT)).catch(() => {})
-  await unlink(path.join(TMP_DIR, id + '.part')).catch(() => {})
+  // Cascade removes any buffered chunks.
+  await db.storedFile.deleteMany({ where: { id, status: 'PENDING' } }).catch(() => {})
 }
 
 export async function readStoredFile(name: string): Promise<{ meta: FileMeta; bytes: Buffer } | null> {
   if (!/^[a-f0-9]{32}\.[a-z0-9.]{1,10}$/.test(name)) return null
-  const filePath = path.join(UPLOADS_DIR, name)
-  const metaPath = filePath + META_EXT
+
+  // 1) Postgres — every upload since the serverless migration.
   try {
-    const meta = JSON.parse(await readFile(metaPath, 'utf8')) as FileMeta
+    const file = await db.storedFile.findFirst({ where: { storageName: name, status: 'READY' } })
+    if (file?.data) {
+      return {
+        meta: {
+          id: file.id,
+          kind: file.kind as UploadKind,
+          fileName: file.fileName,
+          mime: file.mime,
+          size: file.size,
+          ownerId: file.ownerId,
+          createdAt: file.createdAt.getTime(),
+        },
+        bytes: Buffer.from(file.data),
+      }
+    }
+  } catch {
+    // DB unavailable — fall through to the legacy disk read.
+  }
+
+  // 2) Disk fallback — uploads created before the Postgres migration.
+  const filePath = path.join(UPLOADS_DIR, name)
+  try {
+    const meta = JSON.parse(await readFile(filePath + META_EXT, 'utf8')) as FileMeta
     const bytes = await readFile(filePath)
     return { meta, bytes }
   } catch {
