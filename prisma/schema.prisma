@@ -53,7 +53,7 @@ model Product {
   priceKz          Int         @default(0)
   promoPriceKz     Int?
   coverUrl         String?
-  bannerUrl         String?
+  bannerUrl        String?
   fileUrl          String? // private delivery file (data URL)
   fileName         String?
   deliveryLink     String? // external HTTPS delivery link
