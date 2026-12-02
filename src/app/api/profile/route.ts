@@ -11,7 +11,7 @@ export async function GET() {
       take: 12,
     })
     return Response.json({
-      profile: { id: user.id, name: user.name, email: user.email, phone: user.phone },
+      profile: { id: user.id, name: user.name, email: user.email, phone: user.phone, autoApproveAI: user.autoApproveAI },
       subscription: sub,
       payments,
     })
@@ -26,6 +26,7 @@ export async function PUT(req: Request) {
     const body = (await req.json()) as {
       name?: string
       phone?: string
+      autoApproveAI?: boolean
       currentPassword?: string
       newPassword?: string
     }
@@ -33,6 +34,7 @@ export async function PUT(req: Request) {
     const data: Record<string, unknown> = {}
     if (typeof body.name === 'string' && body.name.trim().length >= 2) data.name = body.name.trim().slice(0, 160)
     if (typeof body.phone === 'string') data.phone = body.phone.trim().slice(0, 40) || null
+    if (typeof body.autoApproveAI === 'boolean') data.autoApproveAI = body.autoApproveAI
 
     if (body.newPassword) {
       if ((body.newPassword ?? '').length < 6) return jsonError('A nova password deve ter pelo menos 6 caracteres.')
@@ -46,7 +48,7 @@ export async function PUT(req: Request) {
     const updated = await db.user.update({ where: { id: user.id }, data })
     return Response.json({
       ok: true,
-      profile: { id: updated.id, name: updated.name, email: updated.email, phone: updated.phone },
+      profile: { id: updated.id, name: updated.name, email: updated.email, phone: updated.phone, autoApproveAI: updated.autoApproveAI },
     })
   } catch (err) {
     return handleRouteError(err)

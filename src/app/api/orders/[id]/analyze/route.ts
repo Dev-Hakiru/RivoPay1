@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { requireUser, handleRouteError, jsonError } from '@/lib/session'
 import { analyzeProofImage } from '@/lib/ai'
+import { maybeAutoApprove } from '@/lib/autoapprove'
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -33,7 +34,9 @@ export async function POST(_req: Request, { params }: Ctx) {
           aiAnalyzedAt: new Date(),
         },
       })
-      return Response.json({ ok: true, analysis })
+      // Honours the seller's auto-approval toggle (no-op when disabled).
+      const autoApproved = await maybeAutoApprove(order.id, analysis)
+      return Response.json({ ok: true, analysis, autoApproved })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       console.error('[rivo:ai]', 'Manual proof analysis failed:', message)

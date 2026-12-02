@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { jsonError, handleRouteError } from '@/lib/session'
-import { analyzeProofImage } from '@/lib/ai'
+import { analyzeProofImage, computeProofHash } from '@/lib/ai'
+import { maybeAutoApprove } from '@/lib/autoapprove'
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -75,7 +76,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
 
     const updated = await db.order.update({
       where: { id },
-      data: { status: 'PROOF_SENT', proofName, proofUrl, paymentDate },
+      data: { status: 'PROOF_SENT', proofName, proofUrl, proofHash: computeProofHash(proofUrl), paymentDate },
     })
 
     await db.notification.create({
@@ -87,7 +88,9 @@ export async function PATCH(req: Request, { params }: Ctx) {
       },
     })
 
-    // AI proof analysis: automatic for image proofs, never blocks the buyer response.
+    // AI proof analysis: automatic for image proofs, never blocks the buyer
+    // response. After storing the verdict, the order may be auto-released if
+    // the seller enabled it and every safety criterion passes.
     if (proofUrl.startsWith('data:image')) {
       void analyzeProofImage(proofUrl, {
         orderNumber: order.number,
@@ -96,16 +99,17 @@ export async function PATCH(req: Request, { params }: Ctx) {
         expectedReference: order.reference,
         provider: order.provider,
       })
-        .then((analysis) =>
-          db.order.update({
+        .then(async (analysis) => {
+          await db.order.update({
             where: { id: order.id },
             data: {
               aiVerdict: analysis.verdict,
               aiAnalysis: JSON.stringify(analysis).slice(0, 6000),
               aiAnalyzedAt: new Date(),
             },
-          }),
-        )
+          })
+          await maybeAutoApprove(order.id, analysis)
+        })
         .catch((e) => console.error('[rivo:ai]', 'Auto proof analysis failed:', e instanceof Error ? e.message : e))
     }
 

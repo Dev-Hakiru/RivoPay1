@@ -1,6 +1,19 @@
-// AI proof (comprovativo) analysis using the z-ai vision model.
-// Backend only: the SDK must never be imported from client code.
+// AI proof (comprovativo) analysis using a vision model.
+// Backend only: never import this from client code.
+//
+// Provider selection (server env vars):
+//   - AI_API_KEY set  -> external OpenAI-compatible vision API (works on
+//     Netlify/Vercel/VPS). Defaults target Google AI Studio's free tier:
+//       AI_BASE_URL = https://generativelanguage.googleapis.com/v1beta/openai
+//       AI_MODEL    = gemini-2.0-flash
+//     Other compatible providers (same code, different env):
+//       Groq:      AI_BASE_URL=https://api.groq.com/openai/v1
+//                  AI_MODEL=meta-llama/llama-4-scout-17b-16e-instruct
+//       OpenRouter: AI_BASE_URL=https://openrouter.ai/api/v1 (model per conta)
+//   - AI_API_KEY unset -> z-ai SDK (available inside the Z.ai sandbox only;
+//     on external hosts the call fails and routes degrade gracefully to 503).
 import ZAI from 'z-ai-web-dev-sdk'
+import { createHash } from 'node:crypto'
 
 export type ProofAnalysis = {
   verdict: 'APPROVED' | 'REJECTED' | 'UNCERTAIN'
@@ -39,27 +52,22 @@ function extractJson(text: string): unknown {
   return JSON.parse(candidate.slice(start, end + 1))
 }
 
-// Formats the vision model can actually parse. Anything else (HEIC, TIFF, BMP,
-// AVIF...) must be rejected with a friendly message instead of a raw API 1210.
+// Formats the vision models can actually parse. Anything else (HEIC, TIFF,
+// BMP, AVIF...) must be rejected with a friendly message instead of a raw
+// API error.
 const SUPPORTED_IMAGE_MIMES = /^data:image\/(jpeg|jpg|png|webp|gif);/i
 const MAX_VISION_DATAURL_CHARS = 5_500_000 // ~4 MB binary after base64
 
-export async function analyzeProofImage(dataUrl: string, ctx: ProofContext): Promise<ProofAnalysis> {
-  if (!SUPPORTED_IMAGE_MIMES.test(dataUrl)) {
-    throw new Error('Formato de imagem nao suportado pela analise IA. Pede ao comprador para reenviar em JPG ou PNG.')
-  }
-  if (dataUrl.length > MAX_VISION_DATAURL_CHARS) {
-    throw new Error('Comprovativo demasiado grande para analise IA (maximo ~4 MB). Pede uma versao mais leve.')
-  }
-  const zai = await ZAI.create()
+function buildPrompt(ctx: ProofContext): string {
   const providerName = PROVIDER_NAMES[ctx.provider] ?? ctx.provider
-  const prompt = [
+  return [
     'Analisa esta imagem de comprovativo de pagamento por referencia (Angola).',
     `Contexto da encomenda #${ctx.orderNumber}:`,
     `- Valor esperado: ${ctx.expectedKz} Kz`,
     `- Entidade esperada: ${ctx.expectedEntity}`,
     `- Referencia esperada: ${ctx.expectedReference}`,
     `- Metodo: ${providerName}`,
+    `- Data de hoje (referencia para julgar datas): ${new Date().toISOString().slice(0, 10)}`,
     '',
     'Responde APENAS com um objeto JSON valido, sem markdown, com esta estrutura exata:',
     '{"verdict":"APPROVED|REJECTED|UNCERTAIN","confidence":0-100,"isPaymentProof":true|false,"summary":"1-2 frases em portugues de Angola","detected":{"amountKz":numero ou null,"entity":"texto ou null","reference":"texto ou null","provider":"texto ou null","date":"texto ou null"},"warnings":["lista de problemas"]}',
@@ -69,22 +77,85 @@ export async function analyzeProofImage(dataUrl: string, ctx: ProofContext): Pro
     '- REJECTED: os dados visiveis contradizem o esperado (valor diferente, referencia diferente, comprovativo de outra coisa).',
     '- UNCERTAIN: imagem ilegivel, incompleta, sem dados suficientes ou inconsistente.',
     '- Inclui warnings quando detectares diferenca de valor, diferenca de referencia, imagem editada, qualidade baixa ou dados ilegiveis.',
+    '- Sinais de fraude a procurar: areas recortadas ou coladas, fonte/tamanho inconsistente entre campos, valores sobrepostos a texto original, print reutilizado com dados de outra transacao, entidade ou referencia diferentes das esperadas, data no futuro ou com mais de 30 dias. Marca cada sinal como warning e reduz a confidence.',
+    '- Nao inventes dados: so reporta o que esta realmente legivel na imagem. Campo ilegivel = null.',
     '- confidence entre 0 e 100 reflete a certeza da analise.',
   ].join('\n')
+}
 
-  const completion = await zai.chat.completions.createVision({
-    model: 'glm-4.6v',
-    messages: [
-      { role: 'user', content: [
-        { type: 'text', text: prompt },
-        { type: 'image_url', image_url: { url: dataUrl } },
-      ] },
-    ],
-    thinking: { type: 'disabled' },
+async function callExternalVision(dataUrl: string, prompt: string, apiKey: string): Promise<string> {
+  const base = (process.env.AI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '')
+  const model = process.env.AI_MODEL ?? 'gemini-2.0-flash'
+  const res = await fetch(`${base}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: dataUrl } },
+          ],
+        },
+      ],
+      temperature: 0.1,
+      max_tokens: 900,
+    }),
+    // Vision calls can be slow on free tiers; keep serverless limits in mind.
+    signal: AbortSignal.timeout(25_000),
   })
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '')
+    throw new Error(`API de visao respondeu ${res.status}: ${detail.slice(0, 240)}`)
+  }
+  const json = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> }
+  const content = json.choices?.[0]?.message?.content
+  if (!content || typeof content !== 'string') throw new Error('Resposta vazia da API de visao.')
+  return content
+}
 
-  const content = completion.choices?.[0]?.message?.content
-  if (!content || typeof content !== 'string') throw new Error('Resposta vazia do modelo de visao.')
+async function callSandboxVision(dataUrl: string, prompt: string): Promise<string> {
+  // Guard: a hung model call must never hold a serverless request forever.
+  return Promise.race([
+    (async () => {
+      const zai = await ZAI.create()
+      const completion = await zai.chat.completions.createVision({
+        model: 'glm-4.6v',
+        messages: [
+          { role: 'user', content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: dataUrl } },
+          ] },
+        ],
+        thinking: { type: 'disabled' },
+      })
+      const content = completion.choices?.[0]?.message?.content
+      if (!content || typeof content !== 'string') throw new Error('Resposta vazia do modelo de visao.')
+      return content
+    })(),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('A analise por IA excedeu o tempo limite.')), 60_000),
+    ),
+  ])
+}
+
+export async function analyzeProofImage(dataUrl: string, ctx: ProofContext): Promise<ProofAnalysis> {
+  if (!SUPPORTED_IMAGE_MIMES.test(dataUrl)) {
+    throw new Error('Formato de imagem nao suportado pela analise IA. Pede ao comprador para reenviar em JPG ou PNG.')
+  }
+  if (dataUrl.length > MAX_VISION_DATAURL_CHARS) {
+    throw new Error('Comprovativo demasiado grande para analise IA (maximo ~4 MB). Pede uma versao mais leve.')
+  }
+  const prompt = buildPrompt(ctx)
+  const apiKey = process.env.AI_API_KEY
+  const content = apiKey
+    ? await callExternalVision(dataUrl, prompt, apiKey)
+    : await callSandboxVision(dataUrl, prompt)
   const raw = extractJson(content) as Record<string, unknown>
 
   const verdictRaw = String(raw.verdict ?? 'UNCERTAIN').toUpperCase()
@@ -107,4 +178,57 @@ export async function analyzeProofImage(dataUrl: string, ctx: ProofContext): Pro
     },
     warnings,
   }
+}
+
+/* ================= Anti-reuso (hash) ================= */
+
+// SHA-256 do binario do comprovativo. Comprovativos repetidos entre encomendas
+// = sinal de fraude; a comparacao e feita no servidor ao registar o comprovativo.
+export function computeProofHash(dataUrl: string): string | null {
+  const m = dataUrl.match(/^data:[^;]+;base64,([\s\S]*)$/)
+  if (!m) return null
+  try {
+    const bin = Buffer.from(m[1], 'base64')
+    if (bin.length === 0) return null
+    return createHash('sha256').update(bin).digest('hex')
+  } catch {
+    return null
+  }
+}
+
+/* ================= Politica de aprovacao automatica ================= */
+
+// Auto-liberacao so acontece quando TODOS os criterios passam. Qualquer
+// divergencia manda a encomenda para revisao manual (comportamento seguro
+// por defeito). Threshold conservador: erros de leitura do modelo sao comuns
+// abaixo de 85.
+export const AUTO_APPROVE_MIN_CONFIDENCE = 85
+
+export type AutoApproveGate = { ok: boolean; reason: string }
+
+function digitsOnly(v: string | null | undefined): string | null {
+  if (!v) return null
+  const d = v.replace(/\D/g, '')
+  return d.length > 0 ? d : null
+}
+
+export function shouldAutoApprove(
+  analysis: ProofAnalysis,
+  expected: { totalKz: number; entity: string; reference: string },
+): AutoApproveGate {
+  if (!analysis.isPaymentProof) return { ok: false, reason: 'a imagem nao parece um comprovativo de pagamento' }
+  if (analysis.verdict !== 'APPROVED') return { ok: false, reason: `veredicto da IA: ${analysis.verdict}` }
+  if (analysis.confidence < AUTO_APPROVE_MIN_CONFIDENCE) {
+    return { ok: false, reason: `confianca ${analysis.confidence} < ${AUTO_APPROVE_MIN_CONFIDENCE}` }
+  }
+  const amount = analysis.detected.amountKz
+  if (amount == null) return { ok: false, reason: 'valor nao foi legivel no comprovativo' }
+  if (amount !== expected.totalKz) return { ok: false, reason: `valor lido (${amount}) difere do esperado (${expected.totalKz})` }
+  const refRead = digitsOnly(analysis.detected.reference)
+  if (!refRead) return { ok: false, reason: 'referencia nao foi legivel no comprovativo' }
+  if (refRead !== digitsOnly(expected.reference)) return { ok: false, reason: 'referencia lida difere da esperada' }
+  const entRead = digitsOnly(analysis.detected.entity)
+  const entExpected = digitsOnly(expected.entity)
+  if (entRead && entExpected && entRead !== entExpected) return { ok: false, reason: 'entidade lida difere da esperada' }
+  return { ok: true, reason: 'todos os criterios satisfeitos' }
 }

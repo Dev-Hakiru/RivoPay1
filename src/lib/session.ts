@@ -73,6 +73,7 @@ export type SessionUser = {
   email: string
   phone: string | null
   role: string
+  autoApproveAI: boolean
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {
@@ -94,6 +95,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     email: session.user.email,
     phone: session.user.phone,
     role: session.user.role,
+    autoApproveAI: session.user.autoApproveAI,
   }
 }
 
