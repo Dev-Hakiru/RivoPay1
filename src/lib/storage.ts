@@ -94,7 +94,7 @@ export async function appendChunk(uploadId: string, base64: string): Promise<num
 
   const before = await db.storedFileChunk.aggregate({ where: { fileId: id }, _sum: { size: true } })
   const received = before._sum.size ?? 0
-  if (received + buf.length > limitsFor(file.kind)) throw new Error('ficheiro_demasiado_grande')
+  if (received + buf.length > limitsFor(file.kind as UploadKind)) throw new Error('ficheiro_demasiado_grande')
 
   // seq = max+1; the unique [fileId, seq] constraint guards concurrent chunks.
   let lastError: unknown = null
@@ -124,7 +124,7 @@ export async function finishUpload(uploadId: string): Promise<{ url: string; met
   const chunks = await db.storedFileChunk.findMany({ where: { fileId: id }, orderBy: { seq: 'asc' } })
   const bytes = Buffer.concat(chunks.map((c) => c.data))
   if (bytes.length === 0) throw new Error('ficheiro_vazio')
-  if (bytes.length > limitsFor(file.kind)) throw new Error('ficheiro_demasiado_grande')
+  if (bytes.length > limitsFor(file.kind as UploadKind)) throw new Error('ficheiro_demasiado_grande')
 
   const finalName = id + safeExt(file.fileName, file.mime)
   await db.storedFile.update({
