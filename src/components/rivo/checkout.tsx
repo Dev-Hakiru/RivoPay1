@@ -751,11 +751,20 @@ export function OrderStatusView({ orderId, onHome }: { orderId: string; onHome: 
   const [delivery, setDelivery] = useState<DeliveryData | null>(null)
   const [deliveryMessage, setDeliveryMessage] = useState<string | null>(null)
   const [deliveryChecked, setDeliveryChecked] = useState(false)
+  // One-shot: fires the public AI analysis trigger the first time we see the
+  // order waiting with a proof. Serverless hosts may freeze background work
+  // started in the PATCH response, so this call runs the analysis inside its
+  // own request (rate-limited server-side; polling picks the verdict up).
+  const analyzeTriggered = useRef(false)
 
   const load = useCallback(async () => {
     try {
       const data = await apiGet<OrderStatus>(`/api/checkout/${orderId}`)
       setStatus(data)
+      if (data.order.status === 'PROOF_SENT' && !analyzeTriggered.current) {
+        analyzeTriggered.current = true
+        void apiSend<{ ok: boolean }>(`/api/checkout/${orderId}/analyze`, 'POST').catch(() => {})
+      }
       if (data.order.status === 'APPROVED') {
         const res = await apiGet<{ ok: boolean; delivery: DeliveryData | null; message?: string }>(
           `/api/checkout/${orderId}/delivery`,
