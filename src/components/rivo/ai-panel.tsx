@@ -2,7 +2,7 @@
 
 // Shared AI proof-analysis panel used by the producer workspace and the admin console.
 import { useState } from 'react'
-import { Loader2, Sparkles } from 'lucide-react'
+import { Check, Loader2, Sparkles } from 'lucide-react'
 import { apiSend, type OrderFull, type ProofAnalysis } from '@/components/rivo/api'
 import { kz } from '@/lib/rivo'
 import { Button } from '@/components/ui/button'
@@ -36,14 +36,28 @@ export function AiAnalysisPanel({ order, onChanged }: { order: OrderFull; onChan
       return null
     }
   })
+  const [autoApproved, setAutoApproved] = useState<boolean>(() => {
+    if (!order.aiAnalysis) return false
+    try {
+      return (JSON.parse(order.aiAnalysis) as ProofAnalysis).autoApproved === true
+    } catch {
+      return false
+    }
+  })
   const [busy, setBusy] = useState(false)
 
   async function run() {
     setBusy(true)
     try {
-      const res = await apiSend<{ ok: boolean; analysis: ProofAnalysis }>(`/api/orders/${order.id}/analyze`, 'POST')
+      const res = await apiSend<{ ok: boolean; analysis: ProofAnalysis; autoApproved?: boolean }>(`/api/orders/${order.id}/analyze`, 'POST')
       setAnalysis(res.analysis)
-      toast({ title: 'Analise concluida', description: `Veredicto da IA: ${res.analysis.verdict}` })
+      setAutoApproved(res.autoApproved === true)
+      toast({
+        title: res.autoApproved ? 'Venda libertada automaticamente' : 'Analise concluida',
+        description: res.autoApproved
+          ? 'Todos os criterios passaram: encomenda aprovada e integracoes disparadas.'
+          : `Veredicto da IA: ${res.analysis.verdict}`,
+      })
       onChanged?.()
     } catch (e) {
       toast({ title: 'Analise por IA indisponivel', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
@@ -82,6 +96,11 @@ export function AiAnalysisPanel({ order, onChanged }: { order: OrderFull; onChan
           <div className="flex items-center gap-2 flex-wrap">
             <AiVerdictBadge verdict={analysis.verdict} />
             <span className="text-zinc-400">confianca {analysis.confidence}%</span>
+            {autoApproved && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-green-500/40 bg-green-500/15 text-green-300 text-[10px] font-semibold">
+                <Check className="w-3 h-3" /> venda libertada automaticamente
+              </span>
+            )}
             {analysis.isPaymentProof ? (
               <span className="text-zinc-400">comprovativo identificado</span>
             ) : (

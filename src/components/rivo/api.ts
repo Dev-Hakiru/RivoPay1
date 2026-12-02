@@ -111,6 +111,7 @@ export type ProofAnalysis = {
     date: string | null
   }
   warnings: string[]
+  autoApproved?: boolean // presente quando a IA liberou a venda automaticamente
 }
 
 export type Metrics = {
