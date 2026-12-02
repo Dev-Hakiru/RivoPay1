@@ -214,12 +214,77 @@ export function ProducerApp({ user, onLogout, initialSection }: { user: SessionU
           {section === 'settings' && (
             <div className="space-y-6">
               <ProfilePanel user={user} onUpdated={() => {}} />
+              <AutoApproveCard />
               <AccountSummary />
             </div>
           )}
         </main>
       </div>
       <AppFooter />
+    </div>
+  )
+}
+
+/* ================= Aprovacao automatica por IA ================= */
+
+function AutoApproveCard() {
+  const { toast } = useToast()
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    apiGet<{ profile: { autoApproveAI?: boolean } }>('/api/profile')
+      .then((d) => setEnabled(Boolean(d.profile.autoApproveAI)))
+      .catch(() => setEnabled(false))
+  }, [])
+
+  async function toggle(next: boolean) {
+    setSaving(true)
+    const previous = enabled
+    setEnabled(next)
+    try {
+      const res = await apiSend<{ profile: { autoApproveAI: boolean } }>('/api/profile', 'PUT', { autoApproveAI: next })
+      setEnabled(Boolean(res.profile.autoApproveAI))
+      toast({
+        title: next ? 'Aprovacao automatica activada' : 'Aprovacao automatica desactivada',
+        description: next
+          ? 'Encomendas com comprovativo validado pela IA (confianca >= 85%, valor e referencia conferindo) sao liberadas sozinhas.'
+          : 'Todas as encomendas voltam a precisar de confirmacao manual.',
+      })
+    } catch (e) {
+      setEnabled(previous)
+      toast({ title: 'Nao foi possivel guardar', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-white/10 bg-white/[0.02] p-5 space-y-3">
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-[#ef233c]" />
+            <h3 className="font-semibold text-white">Aprovacao automatica por IA</h3>
+          </div>
+          <p className="text-xs text-zinc-400 leading-relaxed">
+            Quando o comprador envia o comprovativo, a IA analisa a imagem e liberta a venda sozinha apenas se
+            tudo conferir: veredicto aprovado, confianca minima de 85%, valor lido igual ao da encomenda e
+            referencia igual a esperada. Imagem repetida de outra encomenda ou qualquer divergencia vai para
+            revisao manual — nada e aprovado sem criterio.
+          </p>
+        </div>
+        <Switch
+          checked={enabled === true}
+          disabled={enabled === null || saving}
+          onCheckedChange={(v) => void toggle(v)}
+          aria-label="Activar aprovacao automatica por IA"
+        />
+      </div>
+      <p className="text-[11px] text-zinc-500">
+        A analise usa a API de visao configurada no servidor (variaveis AI_API_KEY / AI_BASE_URL / AI_MODEL). Sem chave
+        configurada, a analise automatica fica disponivel apenas no ambiente de desenvolvimento.
+      </p>
     </div>
   )
 }
