@@ -31,6 +31,28 @@ DATABASE_URL="postgresql://postgres.SEU_PROJECT_REF:PASSWORD@aws-0-eu-west-1.poo
 Não há outras variáveis obrigatórias. Nada de NEXTAUTH_*: a autenticação é
 própria (cookie de sessão + scrypt) e guarda sessões na tabela `Session`.
 
+### 0.1 Variáveis opcionais — IA de análise de comprovativos
+
+A análise IA de comprovativos e a aprovação automática funcionam em qualquer
+host quando uma API de visão compatível com OpenAI está configurada:
+
+```bash
+AI_API_KEY="tua-chave"                          # obrigatória para ativar
+AI_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai"  # padrão
+AI_MODEL="gemini-2.0-flash"                     # padrão
+```
+
+Provedores grátis testados no mesmo código (só mudam as duas últimas vars):
+
+| Provedor | AI_BASE_URL | AI_MODEL sugerido |
+|---|---|---|
+| Google AI Studio (Gemini) — recomendado | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.0-flash` |
+| Groq | `https://api.groq.com/openai/v1` | `meta-llama/llama-4-scout-17b-16e-instruct` |
+| OpenRouter (modelos `:free`) | `https://openrouter.ai/api/v1` | ex. `google/gemini-2.0-flash-exp:free` |
+
+Sem `AI_API_KEY`, a análise degrada graciosamente (503) e a aprovação
+automática simplesmente nunca dispara — nada mais é afetado.
+
 ---
 
 ## 1. Netlify — corrigir o deploy atual (site roda, login falha)
@@ -173,10 +195,13 @@ O Caddy emite o certificado TLS sozinho.
 
 ## 5. Limitações conhecidas fora da sandbox
 
-- **Análise IA de comprovativos** (glm-4.6v via SDK da Z.ai): indisponível fora
-  da plataforma Z.ai. O app trata-o graciosamente — o botão de análise devolve
-  "A analise por IA falhou neste momento" (503) e nada mais é afetado. Para
-  ativar IA noutro host, substituir `src/lib/ai.ts` por outra API de visão.
+- **Análise IA de comprovativos**: fora da sandbox funciona via API externa de
+  visão (`AI_API_KEY` + `AI_BASE_URL` + `AI_MODEL`, secção 0.1). Sem chave,
+  o botão devolve "A analise por IA falhou neste momento" (503) e nada mais é
+  afetado. A **aprovação automática** (Definicoes → toggle no painel do
+  produtor) só liberta encomendas com veredicto APPROVED, confiança ≥ 85%,
+  valor e referência lidos da imagem conferindo com a encomenda, e imagem
+  não-repetida (hash SHA-256); qualquer divergência cai na revisão manual.
 - **Ficheiros grandes (~50 MB)**: em serverless (Netlify) a function tem timeout
   de 10 s; ficheiros até ~20 MB correm confortavelmente. Acima disso, usa VPS
   (sem limite) ou reduz o limite em `MAX_PRODUCT_FILE_BYTES`.

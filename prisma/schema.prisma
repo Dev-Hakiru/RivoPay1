@@ -19,6 +19,7 @@ model User {
   phone        String?
   passwordHash String
   role         String               @default("PRODUCER") // PRODUCER | ADMIN
+  autoApproveAI Boolean             @default(false) // aprovacao automatica de encomendas pela IA de comprovativos
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
   sessions     Session[]
@@ -105,6 +106,7 @@ model Order {
   paymentDate   String?   // declarado pelo comprador no checkout (data do pagamento no comprovativo)
   proofName     String?
   proofUrl      String?
+  proofHash     String?   // sha256 do binario do comprovativo — deteta reuso da mesma imagem em varias encomendas
   utmSource     String?
   utmMedium     String?
   utmCampaign   String?
@@ -118,6 +120,8 @@ model Order {
   aiAnalyzedAt  DateTime?
   createdAt     DateTime  @default(now())
   reviewedAt    DateTime?
+
+  @@index([proofHash])
 }
 
 model Subscription {
@@ -180,7 +184,7 @@ model WebhookDelivery {
   webhookId  String
   webhook    Webhook  @relation(fields: [webhookId], references: [id], onDelete: Cascade)
   event      String
-  status     String   @default("PENDING") // SUCCESS | FAILED
+  status     String   @default("PENDING") // PENDING | SUCCESS | FAILED
   statusCode Int?
   payload    String?
   response   String?
