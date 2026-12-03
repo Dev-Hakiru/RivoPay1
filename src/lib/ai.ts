@@ -5,7 +5,7 @@
 //   - AI_API_KEY set  -> external OpenAI-compatible vision API (works on
 //     Netlify/Vercel/VPS). Defaults target Google AI Studio's free tier:
 //       AI_BASE_URL = https://generativelanguage.googleapis.com/v1beta/openai
-//       AI_MODEL    = gemini-2.0-flash
+//       AI_MODEL    = gemini-3.8-flash
 //     Other compatible providers (same code, different env):
 //       Groq:      AI_BASE_URL=https://api.groq.com/openai/v1
 //                  AI_MODEL=meta-llama/llama-4-scout-17b-16e-instruct
@@ -85,7 +85,7 @@ function buildPrompt(ctx: ProofContext): string {
 
 async function callExternalVision(dataUrl: string, prompt: string, apiKey: string): Promise<string> {
   const base = (process.env.AI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '')
-  const model = process.env.AI_MODEL ?? 'gemini-2.0-flash'
+  const model = process.env.AI_MODEL ?? 'gemini-3.8-flash'
   const res = await fetch(`${base}/chat/completions`, {
     method: 'POST',
     headers: {
