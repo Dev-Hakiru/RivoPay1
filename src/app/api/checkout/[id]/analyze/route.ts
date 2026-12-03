@@ -57,7 +57,10 @@ export async function POST(_req: Request, { params }: Ctx) {
       return Response.json({ ok: true, verdict: analysis.verdict, autoApproved })
     } catch (e) {
       console.error('[rivo:ai]', 'Buyer-triggered proof analysis failed:', e instanceof Error ? e.message : e)
-      return jsonError('A analise por IA falhou neste momento.', 503)
+      // Diagnostic reason for debugging: messages come from our own ai.ts code
+      // paths (or the provider's status line) and never contain credentials.
+      const reason = e instanceof Error ? e.message.slice(0, 220) : 'erro desconhecido'
+      return Response.json({ error: 'A analise por IA falhou neste momento.', reason }, { status: 503 })
     }
   } catch (err) {
     return handleRouteError(err)
