@@ -83,40 +83,64 @@ function buildPrompt(ctx: ProofContext): string {
   ].join('\n')
 }
 
+const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504])
+
 async function callExternalVision(dataUrl: string, prompt: string, apiKey: string): Promise<string> {
   const base = (process.env.AI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '')
   const model = process.env.AI_MODEL ?? 'gemini-3.8-flash'
-  const res = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: dataUrl } },
-          ],
-        },
-      ],
-      temperature: 0.1,
-      max_tokens: 900,
-    }),
-    // Vision calls can be slow on free tiers; keep serverless limits in mind.
-    signal: AbortSignal.timeout(25_000),
+  const payload = JSON.stringify({
+    model,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          { type: 'image_url', image_url: { url: dataUrl } },
+        ],
+      },
+    ],
+    temperature: 0.1,
+    max_tokens: 900,
   })
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '')
-    throw new Error(`API de visao respondeu ${res.status}: ${detail.slice(0, 240)}`)
+  // Free-tier vision endpoints (notably Google's) frequently answer 503
+  // "high demand" for seconds at a time. A short retry loop inside the same
+  // request window absorbs most of those spikes; timeouts abort immediately
+  // because a hung attempt cannot be salvaged within a serverless request.
+  const deadline = Date.now() + 22_000
+  let lastError: Error = new Error('Resposta vazia da API de visao.')
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (attempt > 1) await new Promise((r) => setTimeout(r, 1_500 * (attempt - 1)))
+    let retryable = false
+    try {
+      const res = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: payload,
+        signal: AbortSignal.timeout(20_000),
+      })
+      if (!res.ok) {
+        const detail = await res.text().catch(() => '')
+        lastError = new Error(`API de visao respondeu ${res.status}: ${detail.slice(0, 240)}`)
+        retryable = RETRYABLE_STATUS.has(res.status)
+      } else {
+        const json = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> }
+        const content = json.choices?.[0]?.message?.content
+        if (!content || typeof content !== 'string') lastError = new Error('Resposta vazia da API de visao.')
+        else return content
+      }
+    } catch (e) {
+      // Aborted/timeout attempts: retrying would just exceed the function limit.
+      if (e instanceof Error && /abort|timeout|excedeu/i.test(e.message)) throw e
+      lastError = e instanceof Error ? e : new Error(String(e))
+      retryable = true
+    }
+    if (!retryable) throw lastError
+    if (Date.now() > deadline) break
   }
-  const json = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> }
-  const content = json.choices?.[0]?.message?.content
-  if (!content || typeof content !== 'string') throw new Error('Resposta vazia da API de visao.')
-  return content
+  throw lastError
 }
 
 async function callSandboxVision(dataUrl: string, prompt: string): Promise<string> {
