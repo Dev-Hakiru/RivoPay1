@@ -106,7 +106,10 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
   // "high demand" for seconds at a time. A short retry loop inside the same
   // request window absorbs most of those spikes; timeouts abort immediately
   // because a hung attempt cannot be salvaged within a serverless request.
-  const deadline = Date.now() + 22_000
+  // Budget: ~8 s total so the function always answers inside Netlify's ~10 s
+  // synchronous window (a longer loop gets killed by the edge with a 504 and
+  // the verdict is lost before it reaches the database).
+  const deadline = Date.now() + 8_000
   let lastError: Error = new Error('Resposta vazia da API de visao.')
   for (let attempt = 1; attempt <= 3; attempt++) {
     if (attempt > 1) await new Promise((r) => setTimeout(r, 1_500 * (attempt - 1)))
@@ -119,7 +122,7 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
           Authorization: `Bearer ${apiKey}`,
         },
         body: payload,
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(7_000),
       })
       if (!res.ok) {
         const detail = await res.text().catch(() => '')
