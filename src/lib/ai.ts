@@ -7,9 +7,11 @@
 //       AI_BASE_URL = https://generativelanguage.googleapis.com/v1beta/openai
 //       AI_MODEL    = gemini-3.8-flash
 //     Other compatible providers (same code, different env):
-//       Groq:      AI_BASE_URL=https://api.groq.com/openai/v1
-//                  AI_MODEL=meta-llama/llama-4-scout-17b-16e-instruct
-//       OpenRouter: AI_BASE_URL=https://openrouter.ai/api/v1 (model per conta)
+//       OpenRouter: AI_BASE_URL=https://openrouter.ai/api/v1
+//                   AI_MODEL=lista separada por virgulas, ex.:
+//                   google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free
+//       Groq:       free tier atual ja nao inclui modelos de visao
+//                   (verificado a 2026-12-04) — usar OpenRouter ou Google.
 //   - AI_API_KEY unset -> z-ai SDK (available inside the Z.ai sandbox only;
 //     on external hosts the call fails and routes degrade gracefully to 503).
 import ZAI from 'z-ai-web-dev-sdk'
@@ -83,65 +85,70 @@ function buildPrompt(ctx: ProofContext): string {
   ].join('\n')
 }
 
-const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504])
-
 async function callExternalVision(dataUrl: string, prompt: string, apiKey: string): Promise<string> {
   const base = (process.env.AI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '')
-  const model = process.env.AI_MODEL ?? 'gemini-3.8-flash'
-  const payload = JSON.stringify({
-    model,
-    messages: [
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: prompt },
-          { type: 'image_url', image_url: { url: dataUrl } },
-        ],
-      },
-    ],
-    temperature: 0.1,
-    max_tokens: 900,
-  })
-  // Free-tier vision endpoints (notably Google's) frequently answer 503
-  // "high demand" for seconds at a time. A short retry loop inside the same
-  // request window absorbs most of those spikes; timeouts abort immediately
-  // because a hung attempt cannot be salvaged within a serverless request.
+  // AI_MODEL aceita uma lista separada por virgulas: o primeiro modelo que
+  // responder dentro do budget ganha. Os free tiers congestionam e reformam
+  // modelos individuais a toda a hora (429 upstream, model_not_found), e
+  // avancar para o seguinte mantem a funcionalidade viva sem intervencao.
+  const models = (process.env.AI_MODEL ?? 'gemini-3.8-flash')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
   // Budget: ~8 s total so the function always answers inside Netlify's ~10 s
   // synchronous window (a longer loop gets killed by the edge with a 504 and
   // the verdict is lost before it reaches the database).
   const deadline = Date.now() + 8_000
   let lastError: Error = new Error('Resposta vazia da API de visao.')
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    if (attempt > 1) await new Promise((r) => setTimeout(r, 1_500 * (attempt - 1)))
-    let retryable = false
-    try {
-      const res = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
+  for (const model of models) {
+    const payload = JSON.stringify({
+      model,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: dataUrl } },
+          ],
         },
-        body: payload,
-        signal: AbortSignal.timeout(7_000),
-      })
-      if (!res.ok) {
-        const detail = await res.text().catch(() => '')
-        lastError = new Error(`API de visao respondeu ${res.status}: ${detail.slice(0, 240)}`)
-        retryable = RETRYABLE_STATUS.has(res.status)
-      } else {
-        const json = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> }
-        const content = json.choices?.[0]?.message?.content
-        if (!content || typeof content !== 'string') lastError = new Error('Resposta vazia da API de visao.')
-        else return content
+      ],
+      temperature: 0.1,
+      max_tokens: 900,
+    })
+    // 2 tentativas por modelo (absorve 429 momentaneo), depois avanca.
+    let fatal = false
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      if (attempt > 1) await new Promise((r) => setTimeout(r, 1_000))
+      const remaining = deadline - Date.now()
+      if (remaining < 1_000) break
+      try {
+        const res = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: payload,
+          signal: AbortSignal.timeout(Math.min(6_000, remaining)),
+        })
+        if (!res.ok) {
+          const detail = await res.text().catch(() => '')
+          lastError = new Error(`API de visao respondeu ${res.status}: ${detail.slice(0, 240)}`)
+          // 401/403 = problema de chave/permissoes: nenhum outro modelo resolve.
+          if (res.status === 401 || res.status === 403) fatal = true
+        } else {
+          const json = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> }
+          const content = json.choices?.[0]?.message?.content
+          if (!content || typeof content !== 'string') lastError = new Error('Resposta vazia da API de visao.')
+          else return content
+        }
+      } catch (e) {
+        // Timeout/abort/rede: avanca para a proxima tentativa ou modelo.
+        lastError = e instanceof Error ? e : new Error(String(e))
       }
-    } catch (e) {
-      // Aborted/timeout attempts: retrying would just exceed the function limit.
-      if (e instanceof Error && /abort|timeout|excedeu/i.test(e.message)) throw e
-      lastError = e instanceof Error ? e : new Error(String(e))
-      retryable = true
+      if (fatal) break
     }
-    if (!retryable) throw lastError
-    if (Date.now() > deadline) break
+    if (fatal) throw lastError
   }
   throw lastError
 }
