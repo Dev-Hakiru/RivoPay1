@@ -47,9 +47,9 @@ bun run build
 | `DATABASE_URL` | **Sim** | `postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres?sslmode=require&pgbouncer=true&connection_limit=1` |
 | `NEXTAUTH_SECRET` | **Sim** | string aleatoria longa (`openssl rand -hex 32`) |
 | `NEXTAUTH_URL` | **Sim** | `https://rivopay.netlify.app` (URL final do site) |
-| `AI_API_KEY` | Para a IA | chave do Google AI Studio (aistudio.google.com) |
-| `AI_BASE_URL` | Para a IA | `https://generativelanguage.googleapis.com/v1beta/openai` |
-| `AI_MODEL` | Para a IA | `gemini-3.8-flash` (padrao) |
+| `AI_API_KEY` | Para a IA | chave do provedor (OpenRouter: `sk-or-v1-...`; Google AI Studio: `AIza...`) |
+| `AI_BASE_URL` | Para a IA | ver tabela de provedores no passo 5 |
+| `AI_MODEL` | Para a IA | pode ser uma **lista separada por virgulas** (cadeia de fallback), ex.: `google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free,nvidia/nemotron-3.5-super-vl:free` |
 
 Depois de criar/alterar variaveis, faz sempre **Deploys → Trigger deploy → Deploy site** (variaveis novas so entram num deploy novo).
 
@@ -71,9 +71,18 @@ A integracao usa a API OpenAI-compatible (`/chat/completions` com visao). Qualqu
 
 | Provedor | `AI_BASE_URL` | `AI_MODEL` |
 |---|---|---|
-| Google AI Studio (Gemini) — recomendado | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.8-flash` |
-| Groq | `https://api.groq.com/openai/v1` | `meta-llama/llama-4-scout-17b-16e-instruct` |
-| OpenRouter (modelos `:free`) | `https://openrouter.ai/api/v1` | ex. `google/gemini-3.8-flash-exp:free` |
+| **OpenRouter (recomendado, free)** | `https://openrouter.ai/api/v1` | lista separada por virgulas, ex.: `google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free,nvidia/nemotron-3.5-super-vl:free` |
+| Google AI Studio (Gemini) | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.8-flash` |
+| Groq | `https://api.groq.com/openai/v1` | **nao usar para comprovativos**: o free tier atual nao inclui modelos de visao (verificado a 2026-12-04) |
+
+**Cadeia de modelos (fallback automatico):** o `AI_MODEL` aceita varias entradas separadas por virgulas. A analise tenta-as por ordem, dividindo o tempo total (~8 s) entre elas, e usa a primeira que responder. Isso protege contra 429 upstream, modelos reformados (404) e modelos que aceitam o pedido mas nao respondem — situações frequentes nos free tiers.
+
+### Como obter a chave do OpenRouter (gratis)
+
+1. Cria conta em [openrouter.ai](https://openrouter.ai)
+2. **Keys → Create Key** e copia a chave (`sk-or-v1-...`)
+3. Cola em `AI_API_KEY` no Netlify, com `AI_BASE_URL=https://openrouter.ai/api/v1`
+4. Modelos com sufixo `:free` nao custam nada; o free tier limita ~50 pedidos/dia (1000/dia com $10 de credito carregado)
 
 ### Como obter a chave do Gemini (gratis)
 

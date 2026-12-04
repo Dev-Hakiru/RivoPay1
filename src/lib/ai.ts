@@ -5,7 +5,7 @@
 //   - AI_API_KEY set  -> external OpenAI-compatible vision API (works on
 //     Netlify/Vercel/VPS). Defaults target Google AI Studio's free tier:
 //       AI_BASE_URL = https://generativelanguage.googleapis.com/v1beta/openai
-//       AI_MODEL    = gemini-3.8-flash
+//       AI_MODEL    = gemini-3.8-flash (ou lista separada por virgulas)
 //     Other compatible providers (same code, different env):
 //       OpenRouter: AI_BASE_URL=https://openrouter.ai/api/v1
 //                   AI_MODEL=lista separada por virgulas, ex.:
@@ -87,20 +87,26 @@ function buildPrompt(ctx: ProofContext): string {
 
 async function callExternalVision(dataUrl: string, prompt: string, apiKey: string): Promise<string> {
   const base = (process.env.AI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '')
-  // AI_MODEL aceita uma lista separada por virgulas: o primeiro modelo que
-  // responder dentro do budget ganha. Os free tiers congestionam e reformam
-  // modelos individuais a toda a hora (429 upstream, model_not_found), e
-  // avancar para o seguinte mantem a funcionalidade viva sem intervencao.
+  // AI_MODEL aceita uma lista separada por virgulas: a analise tenta os
+  // modelos por ordem e usa o primeiro que responder. Os free tiers
+  // congestionam (429 upstream), reformam modelos (404) e as vezes aceitam
+  // o pedido e simplesmente nao respondem — por isso o tempo e DIVIDIDO
+  // entre os candidatos, impedindo que um modelo lento consuma o budget
+  // todo antes de os seguintes serem tentados.
   const models = (process.env.AI_MODEL ?? 'gemini-3.8-flash')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
-  // Budget: ~8 s total so the function always answers inside Netlify's ~10 s
-  // synchronous window (a longer loop gets killed by the edge with a 504 and
-  // the verdict is lost before it reaches the database).
+  // Budget: ~8 s total. Comprovado em producao: o edge da Netlify entrega
+  // JSON ate ~12 s de wall time; acima disso corta com 504 silencioso.
   const deadline = Date.now() + 8_000
   let lastError: Error = new Error('Resposta vazia da API de visao.')
-  for (const model of models) {
+  for (let mi = 0; mi < models.length; mi++) {
+    const model = models[mi]
+    const remaining = deadline - Date.now()
+    if (remaining < 1_500) break
+    const modelsLeft = models.length - mi
+    const perModel = Math.max(1_500, Math.min(4_500, Math.floor(remaining / modelsLeft)))
     const payload = JSON.stringify({
       model,
       messages: [
@@ -115,40 +121,33 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
       temperature: 0.1,
       max_tokens: 900,
     })
-    // 2 tentativas por modelo (absorve 429 momentaneo), depois avanca.
     let fatal = false
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      if (attempt > 1) await new Promise((r) => setTimeout(r, 1_000))
-      const remaining = deadline - Date.now()
-      if (remaining < 1_000) break
-      try {
-        const res = await fetch(`${base}/chat/completions`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: payload,
-          signal: AbortSignal.timeout(Math.min(6_000, remaining)),
-        })
-        if (!res.ok) {
-          const detail = await res.text().catch(() => '')
-          lastError = new Error(`API de visao respondeu ${res.status}: ${detail.slice(0, 240)}`)
-          // 401/403 = problema de chave/permissoes: nenhum outro modelo resolve.
-          if (res.status === 401 || res.status === 403) fatal = true
-        } else {
-          const json = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> }
-          const content = json.choices?.[0]?.message?.content
-          if (!content || typeof content !== 'string') lastError = new Error('Resposta vazia da API de visao.')
-          else return content
-        }
-      } catch (e) {
-        // Timeout/abort/rede: avanca para a proxima tentativa ou modelo.
-        lastError = e instanceof Error ? e : new Error(String(e))
+    try {
+      const res = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: payload,
+        signal: AbortSignal.timeout(perModel),
+      })
+      if (!res.ok) {
+        const detail = await res.text().catch(() => '')
+        lastError = new Error(`API de visao respondeu ${res.status}: ${detail.slice(0, 240)}`)
+        // 401/403 = problema de chave/permissoes: nenhum outro modelo resolve.
+        if (res.status === 401 || res.status === 403) fatal = true
+      } else {
+        const json = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> }
+        const content = json.choices?.[0]?.message?.content
+        if (!content || typeof content !== 'string') lastError = new Error('Resposta vazia da API de visao.')
+        else return content
       }
-      if (fatal) break
+    } catch (e) {
+      // Timeout/abort/rede: passa ao modelo seguinte.
+      lastError = e instanceof Error ? e : new Error(String(e))
     }
-    if (fatal) throw lastError
+    if (fatal) break
   }
   throw lastError
 }
