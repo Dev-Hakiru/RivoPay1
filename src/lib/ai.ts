@@ -97,16 +97,23 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
-  // Budget: ~8 s total. Comprovado em producao: o edge da Netlify entrega
-  // JSON ate ~12 s de wall time; acima disso corta com 504 silencioso.
-  const deadline = Date.now() + 8_000
+  // Budget: ~10,5 s total (configuravel via AI_BUDGET_MS, teto de 11 s).
+  // Comprovado em producao: o edge da Netlify entrega JSON ate ~12 s de wall
+  // time; acima disso corta com 504 silencioso. 10,5 s de modelos + <1 s de
+  // base de dados/resposta mantem a rota dentro do limite. Medicao real com
+  // um comprovativo PNG de 54 KB: 3,5 s de analise — com 3 candidatos, as
+  // fatias de ~2,7 s do budget antigo (8 s) eram menores que o tempo real
+  // necessario, e todos os modelos morriam por timeout.
+  const deadline = Date.now() + Math.max(4_000, Math.min(11_000, Number(process.env.AI_BUDGET_MS) || 10_500))
   let lastError: Error = new Error('Resposta vazia da API de visao.')
   for (let mi = 0; mi < models.length; mi++) {
     const model = models[mi]
     const remaining = deadline - Date.now()
-    if (remaining < 1_500) break
+    if (remaining < 1_800) break
     const modelsLeft = models.length - mi
-    const perModel = Math.max(1_500, Math.min(4_500, Math.floor(remaining / modelsLeft)))
+    // Falhas rapidas (429/404) libertam tempo que se redistribui pelos
+    // seguintes: divide-se o que resta, com minimo de 2 s e teto de 5,5 s.
+    const perModel = Math.max(2_000, Math.min(5_500, Math.floor(remaining / modelsLeft)))
     const payload = JSON.stringify({
       model,
       messages: [
