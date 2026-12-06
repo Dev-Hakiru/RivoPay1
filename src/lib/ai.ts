@@ -233,8 +233,9 @@ export function computeProofHash(dataUrl: string): string | null {
 
 // Auto-liberacao so acontece quando TODOS os criterios passam. Qualquer
 // divergencia manda a encomenda para revisao manual (comportamento seguro
-// por defeito). Threshold conservador: erros de leitura do modelo sao comuns
-// abaixo de 85.
+// por defeito). Threshold por defeito conservador: erros de leitura do modelo
+// sao comuns abaixo de 85. Cada produtor pode ajustar o seu limiar (70-100)
+// no centro do Agente (User.agentMinConfidence).
 export const AUTO_APPROVE_MIN_CONFIDENCE = 85
 
 export type AutoApproveGate = { ok: boolean; reason: string }
@@ -248,11 +249,12 @@ function digitsOnly(v: string | null | undefined): string | null {
 export function shouldAutoApprove(
   analysis: ProofAnalysis,
   expected: { totalKz: number; entity: string; reference: string },
+  minConfidence: number = AUTO_APPROVE_MIN_CONFIDENCE,
 ): AutoApproveGate {
   if (!analysis.isPaymentProof) return { ok: false, reason: 'a imagem nao parece um comprovativo de pagamento' }
   if (analysis.verdict !== 'APPROVED') return { ok: false, reason: `veredicto da IA: ${analysis.verdict}` }
-  if (analysis.confidence < AUTO_APPROVE_MIN_CONFIDENCE) {
-    return { ok: false, reason: `confianca ${analysis.confidence} < ${AUTO_APPROVE_MIN_CONFIDENCE}` }
+  if (analysis.confidence < minConfidence) {
+    return { ok: false, reason: `confianca ${analysis.confidence} < ${minConfidence}` }
   }
   const amount = analysis.detected.amountKz
   if (amount == null) return { ok: false, reason: 'valor nao foi legivel no comprovativo' }

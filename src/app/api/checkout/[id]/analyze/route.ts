@@ -2,6 +2,7 @@ import { db } from '@/lib/db'
 import { jsonError, handleRouteError } from '@/lib/session'
 import { analyzeProofImage } from '@/lib/ai'
 import { maybeAutoApprove } from '@/lib/autoapprove'
+import { logAgentAnalysis, logAgentError } from '@/lib/agentlog'
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -23,7 +24,10 @@ const AI_ANALYZE_COOLDOWN_MS = 60_000
 export async function POST(_req: Request, { params }: Ctx) {
   try {
     const { id } = await params
-    const order = await db.order.findUnique({ where: { id } })
+    const order = await db.order.findUnique({
+      where: { id },
+      include: { seller: { select: { autoApproveAI: true, agentMinConfidence: true } } },
+    })
     if (!order) return jsonError('Encomenda nao encontrada.', 404)
     if (order.status !== 'PROOF_SENT') {
       return Response.json({ ok: true, skipped: 'estado_actual', verdict: order.aiVerdict ?? null })
@@ -36,7 +40,9 @@ export async function POST(_req: Request, { params }: Ctx) {
       return Response.json({ ok: true, skipped: 'cooldown', verdict: order.aiVerdict ?? null })
     }
 
+    let startedAt = Date.now()
     try {
+      startedAt = Date.now()
       const analysis = await analyzeProofImage(order.proofUrl, {
         orderNumber: order.number,
         expectedKz: order.totalKz,
@@ -54,12 +60,27 @@ export async function POST(_req: Request, { params }: Ctx) {
       })
       // Honours the seller's auto-approval toggle (no-op when disabled).
       const autoApproved = await maybeAutoApprove(id, analysis)
+      // Decision history for the agent centre (never throws).
+      await logAgentAnalysis({
+        sellerId: order.sellerId,
+        orderId: order.id,
+        orderNumber: order.number,
+        analysis,
+        autoApproved,
+        autoApproveEnabled: order.seller?.autoApproveAI ?? false,
+        minConfidence: order.seller?.agentMinConfidence ?? 85,
+        totalKz: order.totalKz,
+        entity: order.entity,
+        reference: order.reference,
+        durationMs: Date.now() - startedAt,
+      })
       return Response.json({ ok: true, verdict: analysis.verdict, autoApproved })
     } catch (e) {
       console.error('[rivo:ai]', 'Buyer-triggered proof analysis failed:', e instanceof Error ? e.message : e)
       // Diagnostic reason for debugging: messages come from our own ai.ts code
       // paths (or the provider's status line) and never contain credentials.
       const reason = e instanceof Error ? e.message.slice(0, 220) : 'erro desconhecido'
+      await logAgentError({ sellerId: order.sellerId, orderId: order.id, orderNumber: order.number, reason, durationMs: Date.now() - startedAt })
       return Response.json({ error: 'A analise por IA falhou neste momento.', reason }, { status: 503 })
     }
   } catch (err) {

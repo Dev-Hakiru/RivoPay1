@@ -6,7 +6,8 @@
 //   1. Seller enabled "Aprovacao automatica por IA" (User.autoApproveAI)
 //   2. Order still in PROOF_SENT (not yet reviewed by a human)
 //   3. Proof image is not a reused/duplicate of another active order's proof
-//   4. shouldAutoApprove(): APPROVED verdict + confidence >= 85 + amount and
+//   4. shouldAutoApprove(): APPROVED verdict + confidence >= limiar do
+//      produtor (User.agentMinConfidence, por defeito 85) + amount and
 //      reference read from the image match the order
 import { db } from '@/lib/db'
 import { audit } from '@/lib/session'
@@ -20,7 +21,7 @@ export async function maybeAutoApprove(orderId: string, analysis: ProofAnalysis)
       where: { id: orderId },
       include: {
         product: { select: { title: true } },
-        seller: { select: { autoApproveAI: true, subscription: { select: { plan: true } } } },
+        seller: { select: { autoApproveAI: true, agentMinConfidence: true, subscription: { select: { plan: true } } } },
       },
     })
     if (!order) return false
@@ -32,7 +33,7 @@ export async function maybeAutoApprove(orderId: string, analysis: ProofAnalysis)
       totalKz: order.totalKz,
       entity: order.entity,
       reference: order.reference,
-    })
+    }, order.seller?.agentMinConfidence ?? 85)
     if (!gate.ok) {
       console.log('[rivo:ai]', `Auto-approve skipped for #${order.number}: ${gate.reason}`)
       return false
@@ -65,6 +66,7 @@ export async function maybeAutoApprove(orderId: string, analysis: ProofAnalysis)
     await audit(order.sellerId, 'order.auto_approved', {
       orderNumber: order.number,
       confidence: analysis.confidence,
+      minConfidence: order.seller?.agentMinConfidence ?? 85,
       detected: analysis.detected,
     })
     await db.notification.create({

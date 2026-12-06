@@ -19,7 +19,8 @@ model User {
   phone        String?
   passwordHash String
   role         String               @default("PRODUCER") // PRODUCER | ADMIN
-  autoApproveAI Boolean             @default(false) // aprovacao automatica de encomendas pela IA de comprovativos
+  autoApproveAI Boolean             @default(false) // agente: liberta encomendas sozinho quando todos os criterios passam
+  agentMinConfidence Int           @default(85) // agente: confianca minima (70-100) para aprovar automaticamente
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
   sessions     Session[]
@@ -30,6 +31,7 @@ model User {
   subPayments  SubscriptionPayment[]
   notifications Notification[]
   auditLogs    AuditLog[]
+  agentLogs    AgentLog[]
 }
 
 model Session {
@@ -122,6 +124,23 @@ model Order {
   reviewedAt    DateTime?
 
   @@index([proofHash])
+}
+
+model AgentLog {
+  id          String   @id @default(cuid())
+  sellerId    String
+  seller      User     @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  orderId     String? // encomenda analisada (null em falhas precoces)
+  orderNumber Int?
+  decision    String   // AUTO_APPROVED | REVIEW | REJECTED | ERROR
+  verdict     String?  // APPROVED | REJECTED | UNCERTAIN (null quando ERROR)
+  confidence  Int?
+  reasons     String   @default("[]") // JSON array: justificacoes da decisao
+  extracted   String?  // JSON: campos lidos na imagem (valor/entidade/referencia/...)
+  durationMs  Int?
+  createdAt   DateTime @default(now())
+
+  @@index([sellerId, createdAt])
 }
 
 model Subscription {

@@ -2,6 +2,7 @@ import { db } from '@/lib/db'
 import { jsonError, handleRouteError } from '@/lib/session'
 import { analyzeProofImage, computeProofHash } from '@/lib/ai'
 import { maybeAutoApprove } from '@/lib/autoapprove'
+import { logAgentAnalysis, logAgentError } from '@/lib/agentlog'
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -67,7 +68,10 @@ export async function PATCH(req: Request, { params }: Ctx) {
       return jsonError('O comprovativo nao pode exceder 10 MB.')
     }
 
-    const order = await db.order.findUnique({ where: { id } })
+    const order = await db.order.findUnique({
+      where: { id },
+      include: { seller: { select: { autoApproveAI: true, agentMinConfidence: true } } },
+    })
     if (!order) return jsonError('Encomenda nao encontrada.', 404)
     if (order.status === 'APPROVED') return jsonError('Esta encomenda ja foi aprovada.')
     if (order.status === 'REJECTED') {
@@ -92,6 +96,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
     // response. After storing the verdict, the order may be auto-released if
     // the seller enabled it and every safety criterion passes.
     if (proofUrl.startsWith('data:image')) {
+      const startedAt = Date.now()
       void analyzeProofImage(proofUrl, {
         orderNumber: order.number,
         expectedKz: order.totalKz,
@@ -108,9 +113,27 @@ export async function PATCH(req: Request, { params }: Ctx) {
               aiAnalyzedAt: new Date(),
             },
           })
-          await maybeAutoApprove(order.id, analysis)
+          const autoApproved = await maybeAutoApprove(order.id, analysis)
+          // Decision history for the agent centre (never throws).
+          await logAgentAnalysis({
+            sellerId: order.sellerId,
+            orderId: order.id,
+            orderNumber: order.number,
+            analysis,
+            autoApproved,
+            autoApproveEnabled: order.seller?.autoApproveAI ?? false,
+            minConfidence: order.seller?.agentMinConfidence ?? 85,
+            totalKz: order.totalKz,
+            entity: order.entity,
+            reference: order.reference,
+            durationMs: Date.now() - startedAt,
+          })
         })
-        .catch((e) => console.error('[rivo:ai]', 'Auto proof analysis failed:', e instanceof Error ? e.message : e))
+        .catch((e) => {
+          const message = e instanceof Error ? e.message : String(e)
+          console.error('[rivo:ai]', 'Auto proof analysis failed:', message)
+          void logAgentError({ sellerId: order.sellerId, orderId: order.id, orderNumber: order.number, reason: message.slice(0, 220), durationMs: Date.now() - startedAt })
+        })
     }
 
     return Response.json({
