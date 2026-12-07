@@ -1152,7 +1152,7 @@ export function ProductsSection({ adminView = false }: { adminView?: boolean }) 
         <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[36rem] overflow-y-auto thin-scroll">
           {products.map((p) => (
             <div key={p.id} className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 border-b border-white/5 last:border-0">
-              {p.coverUrl?.startsWith('data:image') ? (
+              {p.coverUrl ? (
 
                 <img src={p.coverUrl} alt={`Capa de ${p.title}`} className="w-14 h-14 rounded-lg object-cover border border-white/10" />
               ) : (
