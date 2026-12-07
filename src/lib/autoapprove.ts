@@ -97,7 +97,7 @@ export async function maybeAutoApprove(orderId: string, analysis: ProofAnalysis)
         approvedBy: 'AI',
       },
     }
-    await dispatchWebhooks('order.approved', plan, hookPayload).catch(() => [])
+    await dispatchWebhooks('order.approved', plan, hookPayload, { sellerId: order.sellerId }).catch(() => [])
     await sendMetaPurchase(order.sellerId, {
       eventId: order.id,
       valueKz: order.totalKz,

@@ -55,17 +55,19 @@ export async function PUT(req: Request) {
     for (const item of list) {
       const provider = (item.provider ?? '').toUpperCase()
       if (!VALID_PROVIDERS.includes(provider)) continue
-      const data = {
-        accountName: (item.accountName ?? '').trim().slice(0, 160) || null,
-        entity: (item.entity ?? '').trim().slice(0, 20) || null,
-        reference: (item.reference ?? '').trim().slice(0, 20) || null,
-        pixelId: (item.pixelId ?? '').trim().slice(0, 60) || null,
-        accessToken: (item.accessToken ?? '').trim().slice(0, 300) || null,
-        active: item.active === undefined ? true : Boolean(item.active),
-      }
+      // Partial update: only fields present in the request are touched, so a
+      // toggle of `active` never wipes stored credentials/references.
+      const data: Record<string, unknown> = {}
+      if (item.accountName !== undefined) data.accountName = (item.accountName ?? '').trim().slice(0, 160) || null
+      if (item.entity !== undefined) data.entity = (item.entity ?? '').trim().slice(0, 20) || null
+      if (item.reference !== undefined) data.reference = (item.reference ?? '').trim().slice(0, 20) || null
+      if (item.pixelId !== undefined) data.pixelId = (item.pixelId ?? '').trim().slice(0, 60) || null
+      if (item.accessToken !== undefined) data.accessToken = (item.accessToken ?? '').trim().slice(0, 300) || null
+      if (item.active !== undefined) data.active = Boolean(item.active)
+      if (Object.keys(data).length === 0) continue
       await db.integration.upsert({
         where: { userId_provider: { userId: user.id, provider } },
-        create: { userId: user.id, provider, ...data },
+        create: { userId: user.id, provider, ...data, active: data.active === undefined ? true : (data.active as boolean) },
         update: data,
       })
     }

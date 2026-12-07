@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   Area,
   AreaChart,
@@ -39,7 +39,10 @@ import {
   UploadCloud,
   Users,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
+  Zap,
 } from 'lucide-react'
 import {
   AppFooter,
@@ -82,6 +85,69 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { useToast } from '@/hooks/use-toast'
 
 type Section = 'dashboard' | 'products' | 'sales' | 'proofs' | 'customers' | 'bumps' | 'tracking' | 'agent' | 'integrations' | 'subscription' | 'notifications' | 'settings'
+
+// Sino de venda: dois tons curtos (A5 -> D6) via WebAudio. Best-effort —
+// browsers sem audio ou com autoplay bloqueado simplesmente nao tocam.
+function playSaleChime() {
+  try {
+    const w = window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }
+    const Ctx = w.AudioContext ?? w.webkitAudioContext
+    if (!Ctx) return
+    const ctx = new Ctx()
+    const notes = [880, 1174.66]
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.value = freq
+      const t0 = ctx.currentTime + i * 0.12
+      gain.gain.setValueAtTime(0.0001, t0)
+      gain.gain.exponentialRampToValueAtTime(0.16, t0 + 0.03)
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(t0)
+      osc.stop(t0 + 0.4)
+    })
+    setTimeout(() => void ctx.close().catch(() => {}), 1200)
+  } catch {
+    // som e best-effort; o checkout nunca depende dele
+  }
+}
+
+// Preferencia de som como external store (localStorage): evita setState em
+// effects e divergencia de hidratacao — o server snapshot e sempre "som ligado".
+const muteStore = {
+  listeners: new Set<() => void>(),
+  subscribe(listener: () => void) {
+    muteStore.listeners.add(listener)
+    return () => muteStore.listeners.delete(listener)
+  },
+  get(): boolean {
+    try {
+      return localStorage.getItem('rivo-sale-muted') === '1'
+    } catch {
+      return false
+    }
+  },
+  set(value: boolean) {
+    try {
+      localStorage.setItem('rivo-sale-muted', value ? '1' : '0')
+    } catch {
+      // persistencia e best-effort
+    }
+    muteStore.listeners.forEach((l) => l())
+  },
+}
+function subscribeMute(onChange: () => void): () => void {
+  return muteStore.subscribe(onChange)
+}
+function getMuteSnapshot(): boolean {
+  return muteStore.get()
+}
+function getMuteServerSnapshot(): boolean {
+  return false
+}
 
 // Producers often paste "drive.google.com/..." without the scheme — normalise
 // before sending so the API never rejects a valid-looking link.
@@ -136,15 +202,55 @@ function StatCard({ label, value, hint, icon: Icon }: { label: string; value: st
 }
 
 export function ProducerApp({ user, onLogout, initialSection }: { user: SessionUser; onLogout: () => void; initialSection?: Section }) {
+  const { toast } = useToast()
   const [section, setSection] = useState<Section>(initialSection ?? 'dashboard')
   const [unread, setUnread] = useState(0)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const saleMuted = useSyncExternalStore(subscribeMute, getMuteSnapshot, getMuteServerSnapshot)
+  const lastSeenRef = useRef<string | null>(null)
 
   useEffect(() => {
     apiGet<{ unread: number }>('/api/auth/me')
       .then((d) => setUnread(d.unread))
       .catch(() => {})
   }, [section])
+
+  // Notificacao de compra em tempo real: sonda as notificacoes a cada 25 s;
+  // quando chega uma nova encomenda/comprovativo, toca o sino e mostra toast.
+  useEffect(() => {
+    let alive = true
+    async function tick() {
+      try {
+        const d = await apiGet<{ notifications: Array<{ id: string; kind: string; title: string; body: string }>; unread: number }>('/api/notifications')
+        if (!alive) return
+        setUnread(d.unread)
+        const latest = d.notifications[0] ?? null
+        if (latest) {
+          // O primeiro tick apenas estabelece a baseline: nunca toca ao abrir o painel.
+          const isNew = lastSeenRef.current !== null && latest.id !== lastSeenRef.current
+          if (isNew && latest.kind === 'ORDER') {
+            if (!saleMuted) playSaleChime()
+            toast({ title: latest.title, description: latest.body })
+          }
+          lastSeenRef.current = latest.id
+        }
+      } catch {
+        // sondagem silenciosa: falhas de rede nao devem incomodar o produtor
+      }
+    }
+    void tick()
+    const t = setInterval(() => void tick(), 25_000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [saleMuted, toast])
+
+  function toggleSaleMute() {
+    const next = !saleMuted
+    muteStore.set(next)
+    if (!next) playSaleChime()
+  }
 
   return (
     <div className="min-h-screen flex flex-col relative z-10">
@@ -159,6 +265,14 @@ export function ProducerApp({ user, onLogout, initialSection }: { user: SessionU
             <span className="hidden sm:inline text-[10px] uppercase tracking-widest text-zinc-600 ml-2">O meu espaco de vendedor</span>
           </div>
           <div className="flex items-center gap-3">
+            <button
+              className="p-2 text-zinc-400 hover:text-white transition-colors"
+              onClick={toggleSaleMute}
+              aria-label={saleMuted ? 'Activar som de venda' : 'Silenciar som de venda'}
+              title={saleMuted ? 'Som de venda silenciado' : 'Som de venda activo — toca quando entra uma compra'}
+            >
+              {saleMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5 text-[#ef233c]" />}
+            </button>
             <button className="relative p-2 text-zinc-400 hover:text-white" onClick={() => setSection('notifications')} aria-label="Notificacoes">
               <Bell className="w-5 h-5" />
               {unread > 0 && (
@@ -2230,53 +2344,381 @@ export function TrackingSection({ adminView = false }: { adminView?: boolean }) 
 
 /* ================= Integracoes ================= */
 
+type ProducerWebhook = {
+  id: string
+  url: string
+  secret: string | null
+  events: string[]
+  active: boolean
+  createdAt: string
+  lastDeliveries: Array<{ id: string; event: string; status: string; statusCode: number | null; error: string | null; createdAt: string }>
+}
+
 // Payment routing is platform-managed: entities are fixed and the payment
 // reference is defined manually by the producer on each product (wizard).
 function IntegrationsSection() {
+  const { toast } = useToast()
+  const [loading, setLoading] = useState(true)
+  const [paypayActive, setPaypayActive] = useState(true)
+  const [ekwanzaActive, setEkwanzaActive] = useState(true)
+  const [pixelId, setPixelId] = useState('')
+  const [utmifyToken, setUtmifyToken] = useState('')
+  const [utmifyActive, setUtmifyActive] = useState(true)
+  const [webhooks, setWebhooks] = useState<ProducerWebhook[]>([])
+  const [hookUrl, setHookUrl] = useState('')
+  const [hookSecret, setHookSecret] = useState('')
+  const [hookEvents, setHookEvents] = useState<string[]>(['order.created', 'order.approved'])
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    try {
+      const [intg, hooks] = await Promise.all([
+        apiGet<{ integrations: Integration[] }>('/api/integrations'),
+        apiGet<{ webhooks: ProducerWebhook[] }>('/api/webhooks/mine').catch(() => ({ webhooks: [] as ProducerWebhook[] })),
+      ])
+      setPaypayActive(intg.integrations.find((i) => i.provider === 'PAYPAY')?.active ?? true)
+      setEkwanzaActive(intg.integrations.find((i) => i.provider === 'EKWANZA')?.active ?? true)
+      setPixelId(intg.integrations.find((i) => i.provider === 'META_PIXEL')?.pixelId ?? '')
+      const uf = intg.integrations.find((i) => i.provider === 'UTMIFY')
+      setUtmifyToken(uf?.accessToken ?? '')
+      setUtmifyActive(uf?.active ?? true)
+      setWebhooks(hooks.webhooks)
+    } catch {
+      toast({ title: 'Nao foi possivel carregar as integracoes', description: 'Tenta recarregar a pagina.', variant: 'destructive' })
+    } finally {
+      setLoading(false)
+    }
+  }, [toast])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  async function toggleMethod(provider: 'PAYPAY' | 'EKWANZA', active: boolean) {
+    // Optimista: o toggle responde de imediato; revierte se o servidor falhar.
+    if (provider === 'PAYPAY') setPaypayActive(active)
+    else setEkwanzaActive(active)
+    try {
+      await apiSend('/api/integrations', 'PUT', { integrations: [{ provider, active }] })
+      toast({
+        title: active ? 'Metodo activado' : 'Metodo desactivado',
+        description: active
+          ? 'O checkout volta a aceitar encomendas por este metodo.'
+          : 'Novas encomendas passam a usar o outro metodo activo (se existir).',
+      })
+    } catch (e) {
+      if (provider === 'PAYPAY') setPaypayActive(!active)
+      else setEkwanzaActive(!active)
+      toast({ title: 'Erro ao guardar', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    }
+  }
+
+  async function saveTracking() {
+    setBusy(true)
+    try {
+      await apiSend('/api/integrations', 'PUT', {
+        integrations: [
+          { provider: 'META_PIXEL', pixelId, active: Boolean(pixelId.trim()) },
+          { provider: 'UTMIFY', accessToken: utmifyToken, active: utmifyActive },
+        ],
+      })
+      toast({ title: 'Integracoes de rastreamento guardadas', description: 'Os eventos disparam quando o pagamento e confirmado.' })
+    } catch (e) {
+      toast({ title: 'Erro ao guardar', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function addWebhook() {
+    setBusy(true)
+    try {
+      await apiSend('/api/webhooks/mine', 'POST', { url: hookUrl, secret: hookSecret || undefined, events: hookEvents })
+      setHookUrl('')
+      setHookSecret('')
+      toast({ title: 'Webhook adicionado', description: 'Vais receber os eventos seleccionados neste endpoint.' })
+      await load()
+    } catch (e) {
+      toast({ title: 'Erro ao adicionar', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function testWebhook(id: string) {
+    try {
+      const res = await apiSend<{ ok: boolean; statusCode?: number | null; error?: string | null }>('/api/webhooks/mine', 'POST', { action: 'test', id })
+      toast({
+        title: res.ok ? 'Evento de teste entregue' : 'Evento de teste falhou',
+        description: res.ok ? `HTTP ${res.statusCode ?? 200} — verifica o teu endpoint.` : res.error ?? 'Verifica se o URL responde com HTTPS.',
+        variant: res.ok ? 'default' : 'destructive',
+      })
+      await load()
+    } catch (e) {
+      toast({ title: 'Erro no teste', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    }
+  }
+
+  async function deleteWebhook(id: string) {
+    try {
+      await apiSend(`/api/webhooks/mine?id=${encodeURIComponent(id)}`, 'DELETE')
+      toast({ title: 'Webhook removido' })
+      await load()
+    } catch (e) {
+      toast({ title: 'Erro ao remover', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    }
+  }
+
+  async function toggleWebhook(id: string, active: boolean) {
+    setWebhooks((prev) => prev.map((w) => (w.id === id ? { ...w, active } : w)))
+    try {
+      await apiSend('/api/webhooks/mine', 'PATCH', { id, active })
+    } catch (e) {
+      setWebhooks((prev) => prev.map((w) => (w.id === id ? { ...w, active: !active } : w)))
+      toast({ title: 'Erro ao guardar', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="py-24 grid place-items-center">
+        <Loader2 className="size-6 animate-spin text-zinc-500" />
+      </div>
+    )
+  }
+
+  const EVENT_LABELS: Array<{ id: string; label: string; hint: string }> = [
+    { id: 'order.created', label: 'order.created', hint: 'compra registada no checkout (aguarda comprovativo)' },
+    { id: 'order.approved', label: 'order.approved', hint: 'pagamento confirmado (manual ou pelo agente)' },
+  ]
+
   return (
-    <div className="space-y-5 max-w-3xl">
+    <div className="space-y-8 max-w-3xl">
       <div>
-        <h2 className="text-2xl font-bold font-manrope text-white">Integracoes</h2>
-        <p className="text-sm text-zinc-500">Dados de pagamento por referencia usados nos teus checkouts.</p>
+        <h2 className="text-2xl font-bold font-manrope text-white">Integrações</h2>
+        <p className="text-sm text-zinc-500">Métodos de pagamento, rastreamento de conversões e webhooks — tudo num só sítio.</p>
       </div>
 
-      <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6 space-y-4">
-        <h3 className="font-semibold font-manrope text-white">PayPay</h3>
+      {/* ===== Metodos de pagamento ===== */}
+      <section className="space-y-4">
+        <div>
+          <h3 className="font-semibold font-manrope text-white">Métodos de pagamento</h3>
+          <p className="text-sm text-zinc-500 mt-0.5">Activa ou desactiva os métodos aceites nos teus checkouts. Desactivar um método redirecciona o comprador para o outro activo; sem métodos activos, o checkout bloqueia.</p>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <Label>Entidade (fixa da plataforma)</Label>
-            <Input className="bg-white/5 border-white/10" value="10116" disabled />
+          {/* PayPay */}
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <span className="inline-flex items-center rounded-lg bg-white px-3 py-1.5">
+                <img src="/logos/paypay.webp" alt="PayPay Africa" className="h-6 w-auto" />
+              </span>
+              <Switch checked={paypayActive} onCheckedChange={(v) => void toggleMethod('PAYPAY', v)} aria-label="Activar PayPay" />
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <p className="text-xs text-zinc-500 uppercase tracking-widest">Entidade</p>
+                <p className="font-mono text-lg font-bold text-white">10116</p>
+              </div>
+              <div>
+                <p className="text-xs text-zinc-500 uppercase tracking-widest">Referência</p>
+                <p className="text-zinc-300">Por produto</p>
+              </div>
+            </div>
+            <p className={`text-xs ${paypayActive ? 'text-emerald-400' : 'text-zinc-500'}`}>
+              {paypayActive ? 'Activo — o checkout aceita encomendas PayPay.' : 'Desactivado — novas encomendas usam E-Kwanza (se activo).'}
+            </p>
           </div>
-          <div className="space-y-1.5">
-            <Label>Referencia</Label>
-            <Input className="bg-white/5 border-white/10" value="Definida por produto no assistente de criacao" disabled />
-            <p className="text-[11px] text-zinc-600">Passo &quot;Checkout&quot; do assistente — campo Referencia PayPay.</p>
+
+          {/* E-Kwanza */}
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <span className="inline-flex items-center rounded-lg bg-white px-3 py-1.5">
+                <img src="/logos/ekwanza.webp" alt="E-Kwanza" className="h-6 w-auto" />
+              </span>
+              <Switch checked={ekwanzaActive} onCheckedChange={(v) => void toggleMethod('EKWANZA', v)} aria-label="Activar E-Kwanza" />
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <p className="text-xs text-zinc-500 uppercase tracking-widest">Entidade</p>
+                <p className="font-mono text-lg font-bold text-white">525</p>
+              </div>
+              <div>
+                <p className="text-xs text-zinc-500 uppercase tracking-widest">Referência</p>
+                <p className="text-zinc-300">Por produto</p>
+              </div>
+            </div>
+            <p className={`text-xs ${ekwanzaActive ? 'text-emerald-400' : 'text-zinc-500'}`}>
+              {ekwanzaActive ? 'Activo — o checkout aceita encomendas E-Kwanza.' : 'Desactivado — novas encomendas usam PayPay (se activo).'}
+            </p>
           </div>
         </div>
-      </div>
+        {!paypayActive && !ekwanzaActive && (
+          <div className="rounded-xl border border-[#ef233c]/40 bg-[#ef233c]/[0.08] p-4 text-sm text-red-200">
+            Ambos os métodos estão desactivados: nenhum comprador consegue concluir o checkout até activares pelo menos um.
+          </div>
+        )}
+      </section>
 
-      <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6 space-y-4">
-        <h3 className="font-semibold font-manrope text-white">E-Kwanza</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <Label>Entidade (fixa da plataforma)</Label>
-            <Input className="bg-white/5 border-white/10" value="525" disabled />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Referencia</Label>
-            <Input className="bg-white/5 border-white/10" value="Definida por produto no assistente de criacao" disabled />
-            <p className="text-[11px] text-zinc-600">Passo &quot;Checkout&quot; do assistente — campo Referencia E-Kwanza.</p>
-          </div>
+      {/* ===== Rastreamento de conversoes ===== */}
+      <section className="space-y-4">
+        <div>
+          <h3 className="font-semibold font-manrope text-white">Rastreamento de conversões</h3>
+          <p className="text-sm text-zinc-500 mt-0.5">Pixel e eventos de compra enviados quando o pagamento é confirmado.</p>
         </div>
-      </div>
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] p-5 space-y-5">
+          {/* Meta Pixel */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center rounded-lg bg-white/[0.06] px-3 py-1.5">
+                <img src="/logos/meta-pixel.png" alt="Meta Pixel" className="h-6 w-auto" />
+              </span>
+              <div>
+                <p className="font-medium text-white text-sm">Meta Pixel + Conversions API</p>
+                <p className="text-xs text-zinc-500">Eventos PageView e InitiateCheckout no checkout; Purchase via CAPI na aprovação.</p>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="intg-pixel">ID do Pixel</Label>
+              <Input id="intg-pixel" className="bg-white/5 border-white/10" placeholder="Ex.: 1234567890123456" value={pixelId} onChange={(e) => setPixelId(e.target.value)} />
+            </div>
+          </div>
 
+          {/* UTMify */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center rounded-lg bg-white px-3 py-1.5">
+                <img src="/logos/utmify.webp" alt="Utmify" className="h-6 w-auto" />
+              </span>
+              <div className="flex-1">
+                <p className="font-medium text-white text-sm">UTMify</p>
+                <p className="text-xs text-zinc-500">Atribui cada venda aprovada à campanha UTM correcta.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-zinc-400">Activo</span>
+                <Switch checked={utmifyActive} onCheckedChange={setUtmifyActive} aria-label="Activar UTMify" />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="intg-utmify">Token de API</Label>
+              <Input id="intg-utmify" type="password" className="bg-white/5 border-white/10" placeholder="Token da aplicacao UTMify" value={utmifyToken} onChange={(e) => setUtmifyToken(e.target.value)} />
+            </div>
+          </div>
+
+          <Button className="bg-[#ef233c] hover:bg-red-700 text-white" disabled={busy} onClick={() => void saveTracking()}>
+            Guardar rastreamento
+          </Button>
+        </div>
+      </section>
+
+      {/* ===== Webhooks ===== */}
+      <section className="space-y-4">
+        <div>
+          <h3 className="font-semibold font-manrope text-white">Webhooks</h3>
+          <p className="text-sm text-zinc-500 mt-0.5">Recebe os eventos das tuas vendas no teu sistema. Entregas assinadas com HMAC-SHA256 no cabeçalho <span className="font-mono text-zinc-300">X-Rivo-Signature</span> quando definires um secret.</p>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] p-5 space-y-4">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center rounded-lg overflow-hidden">
+              <img src="/logos/webhook.png" alt="Webhook" className="h-9 w-9 object-cover" />
+            </span>
+            <p className="text-sm text-zinc-300">Endpoint HTTPS que recebe um POST JSON por evento. Máximo de 5 por produtor.</p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="hook-url">URL do endpoint (HTTPS)</Label>
+              <Input id="hook-url" className="bg-white/5 border-white/10" placeholder="https://teu-sistema.com/rivo" value={hookUrl} onChange={(e) => setHookUrl(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="hook-secret">Secret HMAC (opcional)</Label>
+              <Input id="hook-secret" className="bg-white/5 border-white/10" placeholder="Frase secreta para assinar" value={hookSecret} onChange={(e) => setHookSecret(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {EVENT_LABELS.map((ev) => {
+              const on = hookEvents.includes(ev.id)
+              return (
+                <label
+                  key={ev.id}
+                  className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${
+                    on ? 'border-[#ef233c]/50 bg-[#ef233c]/[0.08]' : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    className="sr-only"
+                    checked={on}
+                    onChange={() => setHookEvents((prev) => (on ? prev.filter((x) => x !== ev.id) : [...prev, ev.id]))}
+                  />
+                  <span className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded border ${on ? 'border-[#ef233c] bg-[#ef233c] text-white' : 'border-white/20'}`}>
+                    {on && <Check className="size-3" />}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block font-mono text-xs text-white">{ev.label}</span>
+                    <span className="block text-[11px] text-zinc-500">{ev.hint}</span>
+                  </span>
+                </label>
+              )
+            })}
+          </div>
+
+          <Button className="bg-[#ef233c] hover:bg-red-700 text-white" disabled={busy || hookEvents.length === 0} onClick={() => void addWebhook()}>
+            <Plus className="w-4 h-4 mr-1" /> Adicionar webhook
+          </Button>
+        </div>
+
+        {webhooks.length > 0 && (
+          <div className="space-y-3">
+            {webhooks.map((w) => (
+              <div key={w.id} className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-mono text-sm text-white" title={w.url}>{w.url}</p>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                      {w.events.map((ev) => (
+                        <span key={ev} className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-300">{ev}</span>
+                      ))}
+                      {w.secret && <span className="text-[10px] text-zinc-500">assinado com secret</span>}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button variant="outline" size="sm" className="border-white/10 text-zinc-300 hover:bg-white/5" onClick={() => void testWebhook(w.id)}>
+                      <Zap className="w-3.5 h-3.5 mr-1" /> Testar
+                    </Button>
+                    <Button variant="outline" size="sm" className="border-red-500/30 text-red-300 hover:bg-red-500/10" onClick={() => void deleteWebhook(w.id)}>
+                      <Trash2 className="w-3.5 h-3.5 mr-1" /> Remover
+                    </Button>
+                    <Switch checked={w.active} onCheckedChange={(v) => void toggleWebhook(w.id, v)} aria-label="Activar webhook" />
+                  </div>
+                </div>
+                {w.lastDeliveries.length > 0 && (
+                  <div className="border-t border-white/5 pt-2 space-y-1">
+                    {w.lastDeliveries.slice(0, 3).map((d) => (
+                      <div key={d.id} className="flex items-center gap-2 text-[11px] text-zinc-500">
+                        <span className={`size-1.5 rounded-full ${d.status === 'SUCCESS' ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                        <span className="font-mono text-zinc-400">{d.event}</span>
+                        <span>{d.status === 'SUCCESS' ? `entregue (HTTP ${d.statusCode ?? 200})` : `falhou${d.statusCode ? ` (HTTP ${d.statusCode})` : ''}${d.error ? `: ${d.error.slice(0, 60)}` : ''}`}</span>
+                        <span className="ml-auto">{fmtDateTime(d.createdAt)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* ===== Como funciona ===== */}
       <div className="rounded-xl border border-[#ef233c]/30 bg-[#ef233c]/[0.05] p-5 space-y-2">
         <h3 className="font-semibold font-manrope text-white text-sm">Como funciona</h3>
         <ul className="text-sm text-zinc-300 space-y-1.5 list-disc list-inside">
-          <li>A entidade e fixa para toda a plataforma: PayPay 10116 e E-Kwanza 525.</li>
-          <li>A referencia de pagamento e adicionada manualmente por ti, ao criar ou editar cada produto.</li>
-          <li>O nome do titular nao e mostrado ao comprador em lado nenhum do checkout.</li>
-          <li>Se um produto nao tiver referencia definida, a RIVO gera uma automatica por encomenda.</li>
+          <li>A entidade é fixa para toda a plataforma: PayPay 10116 e E-Kwanza 525.</li>
+          <li>A referência de pagamento é adicionada por ti, ao criar ou editar cada produto; sem referência, a RIVO gera uma automática por encomenda.</li>
+          <li>O evento <span className="font-mono">order.created</span> dispara logo no checkout (notificação de compra); <span className="font-mono">order.approved</span>, Meta Purchase e UTMify disparam quando o pagamento é confirmado.</li>
+          <li>O nome do titular não é mostrado ao comprador em lado nenhum do checkout.</li>
         </ul>
       </div>
     </div>

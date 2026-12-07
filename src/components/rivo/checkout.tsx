@@ -125,6 +125,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
 
   const [buyer, setBuyer] = useState({ name: '', email: '', phone: '' })
   const [selectedBumps, setSelectedBumps] = useState<Set<string>>(new Set())
+  const [methods, setMethods] = useState({ paypay: true, ekwanza: true })
   const [exitApplied, setExitApplied] = useState(false)
   const [exitShown, setExitShown] = useState(false)
   const [exitClosed, setExitClosed] = useState(false)
@@ -150,7 +151,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
   useEffect(() => {
     let alive = true
     setLoading(true)
-    apiGet<{ product: CheckoutProduct; bumps: PublicBump[]; pixelId: string | null; utmifyActive: boolean }>(
+    apiGet<{ product: CheckoutProduct; bumps: PublicBump[]; pixelId: string | null; utmifyActive: boolean; methods?: { paypay: boolean; ekwanza: boolean } }>(
       `/api/products/${productId}`,
     )
       .then((data) => {
@@ -158,6 +159,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
         setProduct(data.product)
         setBumps(data.bumps)
         setPixelId(data.pixelId)
+        if (data.methods) setMethods(data.methods)
         if (data.pixelId) injectPixel(data.pixelId)
         if (data.utmifyActive) injectUtmify()
         fireFbq('ViewContent', { content_name: data.product.title })
@@ -219,14 +221,18 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
   const phoneDigits = buyer.phone.replace(/\D/g, '')
   const canPay = buyer.name.trim().length >= 2 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer.email) && phoneDigits.length >= 9
 
-  // O comprador não escolhe o provedor. A entidade vem da
-  // configuração do produto (PayPay 10116 por omissão; E-Kwanza 525 quando o
-  // produto só tem referência manual do E-Kwanza).
-  const provider: Provider =
-    product && !(product.paypayReference ?? '').trim() && (product.ekwanzaReference ?? '').trim()
-      ? 'EKWANZA'
-      : 'PAYPAY'
+  // O comprador não escolhe o provedor: o servidor decide entre os métodos que
+  // o produtor deixou activos (aba Integrações) e as referências do produto.
+  // O mesmo cálculo vive no POST /api/checkout — isto é só para o logo correcto.
+  const provider: Provider = useMemo(() => {
+    const wantsEkwanza = !(product?.paypayReference ?? '').trim() && (product?.ekwanzaReference ?? '').trim()
+    if (wantsEkwanza && methods.ekwanza) return 'EKWANZA'
+    if (methods.paypay) return 'PAYPAY'
+    if (methods.ekwanza) return 'EKWANZA'
+    return 'PAYPAY'
+  }, [methods, product?.paypayReference, product?.ekwanzaReference])
   const providerName = provider === 'EKWANZA' ? 'E-Kwanza' : 'PayPay'
+  const providerLogo = provider === 'EKWANZA' ? '/logos/ekwanza.webp' : '/logos/paypay.webp'
 
   // Countdown de reserva: a referência fica reservada durante
   // os minutos configurados pelo produtor. Ao expirar, o comprador gera uma nova.
@@ -422,7 +428,12 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                         </p>
                         <button
                           type="button"
-                          onClick={() => window.location.reload()}
+                          onClick={() => {
+                            // Regenera a referência sem perder os dados do
+                            // comprador: a nova encomenda é criada com o mesmo form.
+                            setOrder(null)
+                            setProofPreview(null)
+                          }}
                           className="mt-4 h-12 w-full rounded-xl bg-slate-900 text-sm font-semibold text-white transition-colors hover:bg-slate-800"
                         >
                           Gerar nova referência
@@ -448,6 +459,10 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
 
                 {/* Painel Entidade / Referência (vermelho RivoPay) */}
                 <div className="grid grid-cols-2 gap-3 rounded-2xl bg-[#ef233c]/[0.06] p-5">
+                  <div className="col-span-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold uppercase tracking-widest text-slate-500">Pagamento por referência</span>
+                    <img src={providerLogo} alt={providerName} className="h-6 w-auto rounded" />
+                  </div>
                   <div>
                     <span className="text-xs text-slate-500">Entidade</span>
                     <p className="mt-1 font-mono text-2xl font-bold">{order.entity}</p>
@@ -651,7 +666,10 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                   </div>
                 </div>
 
-                <p className="text-center text-slate-500">Escolha o método de pagamento</p>
+                <div className="flex flex-col items-center gap-2 border-t border-slate-200 pt-5">
+                  <img src={providerLogo} alt={providerName} className="h-9 w-auto rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                  <p className="text-sm text-slate-500">Pagamento por referência — {providerName}</p>
+                </div>
                 <button
                   type="submit"
                   disabled={creating || !canPay}

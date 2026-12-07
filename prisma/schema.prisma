@@ -188,7 +188,8 @@ model Integration {
 
 model Webhook {
   id         String            @id @default(cuid())
-  plan       String // STARTER | PRO | BUSINESS
+  userId     String? // produtor dono do endpoint (null = registado pelo admin para um plano)
+  plan       String // STARTER | PRO | BUSINESS | PRODUCER (plano na altura da criacao)
   url        String
   secret     String?
   events     String            @default("order.approved,subscription.approved")
@@ -196,6 +197,8 @@ model Webhook {
   createdAt  DateTime          @default(now())
   updatedAt  DateTime          @updatedAt
   deliveries WebhookDelivery[]
+
+  @@index([userId])
 }
 
 model WebhookDelivery {

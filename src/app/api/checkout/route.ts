@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { genReference, jsonError, handleRouteError, getFreshSubscription, RIVO_ENTITY } from '@/lib/session'
+import { dispatchWebhooks } from '@/lib/webhooks'
 
 type CheckoutBody = {
   productId?: string
@@ -34,9 +35,29 @@ export async function POST(req: Request) {
     if (buyerName.length < 2) return jsonError('Indica o teu nome completo.')
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)) return jsonError('Email invalido.')
 
-    const provider = ['PAYPAY', 'EKWANZA'].includes(body.provider ?? '')
+    // Payment methods available: the producer enables/disables PayPay and
+    // E-Kwanza in the Integracoes tab (missing Integration row = enabled).
+    const methodRows = await db.integration.findMany({
+      where: { userId: product.sellerId, provider: { in: ['PAYPAY', 'EKWANZA'] } },
+      select: { provider: true, active: true },
+    })
+    const enabled: Record<string, boolean> = { PAYPAY: true, EKWANZA: true }
+    for (const row of methodRows) enabled[row.provider] = row.active
+
+    // The buyer's preferred method (or the product's only manual reference)
+    // wins, but a method the producer disabled is skipped in favour of the
+    // other one. Both disabled -> clear error, no order is created.
+    const wantsEkwanza = !(product.paypayReference ?? '').trim() && (product.ekwanzaReference ?? '').trim()
+    const preferred = ['PAYPAY', 'EKWANZA'].includes(body.provider ?? '')
       ? (body.provider as string)
-      : 'PAYPAY'
+      : wantsEkwanza
+        ? 'EKWANZA'
+        : 'PAYPAY'
+    const candidates = preferred === 'PAYPAY' ? ['PAYPAY', 'EKWANZA'] : ['EKWANZA', 'PAYPAY']
+    const provider = candidates.find((c) => enabled[c])
+    if (!provider) {
+      return jsonError('Este vendedor nao tem metodos de pagamento activos de momento.', 402)
+    }
 
     // Server-side price computation. Exit offer: 50% off the product only, bumps keep normal price.
     let productKz = product.promoPriceKz && product.promoPriceKz > 0 ? product.promoPriceKz : product.priceKz
@@ -104,6 +125,30 @@ export async function POST(req: Request) {
         kind: 'ORDER',
       },
     })
+
+    // Notificacao de compra: webhooks do proprio produtor (evento order.created).
+    // Best-effort e fire-and-forget: nunca segura a resposta do checkout.
+    void dispatchWebhooks(
+      'order.created',
+      sub.plan,
+      {
+        order: {
+          id: order.id,
+          number: order.number,
+          product: product.title,
+          buyer: { name: buyerName, email: buyerEmail, phone: buyerPhone },
+          amounts: { productKz: order.productKz, bumpKz: order.bumpKz, discountKz: order.discountKz, totalKz: order.totalKz },
+          status: 'PENDING',
+          payment: { provider: order.provider, entity: order.entity, reference: order.reference },
+          utm: {
+            source: order.utmSource, medium: order.utmMedium, campaign: order.utmCampaign,
+            content: order.utmContent, term: order.utmTerm, src: order.srcParam, sck: order.sckParam,
+          },
+          createdAt: order.createdAt,
+        },
+      },
+      { sellerId: product.sellerId },
+    ).catch(() => [])
 
     return Response.json({
       ok: true,

@@ -39,6 +39,17 @@ export async function GET(_req: Request, { params }: Ctx) {
       where: { userId: product.sellerId, provider: 'UTMIFY', active: true },
       select: { accessToken: true },
     })
+    // Metodos de pagamento activos do produtor (Integracoes tab). Linha
+    // inexistente = activo por defeito; o checkout so oferece os activos.
+    const methodRows = await db.integration.findMany({
+      where: { userId: product.sellerId, provider: { in: ['PAYPAY', 'EKWANZA'] } },
+      select: { provider: true, active: true },
+    })
+    const methods = { paypay: true, ekwanza: true }
+    for (const row of methodRows) {
+      if (row.provider === 'PAYPAY') methods.paypay = row.active
+      if (row.provider === 'EKWANZA') methods.ekwanza = row.active
+    }
     return Response.json({
       product: {
         id: product.id,
@@ -65,6 +76,7 @@ export async function GET(_req: Request, { params }: Ctx) {
       bumps: product.bumps.map((b) => ({ id: b.id, title: b.title, description: b.description, priceKz: b.priceKz })),
       pixelId: pixel?.pixelId ?? null,
       utmifyActive: Boolean(utmify?.accessToken),
+      methods,
     })
   } catch (err) {
     return handleRouteError(err)

@@ -80,7 +80,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
           approvedAt: updated.reviewedAt,
         },
       }
-      const hookResults = await dispatchWebhooks('order.approved', plan, hookPayload).catch(() => [])
+      const hookResults = await dispatchWebhooks('order.approved', plan, hookPayload, { sellerId: order.sellerId }).catch(() => [])
       const meta = await sendMetaPurchase(order.sellerId, {
         eventId: order.id,
         valueKz: order.totalKz,

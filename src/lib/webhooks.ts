@@ -2,7 +2,11 @@
 import { db } from '@/lib/db'
 import { createHmac } from 'crypto'
 
-export type WebhookEvent = 'order.approved' | 'subscription.approved' | 'webhook.test'
+export type WebhookEvent =
+  | 'order.created' // compra registada no checkout (aguarda comprovativo)
+  | 'order.approved'
+  | 'subscription.approved'
+  | 'webhook.test'
 
 const TIMEOUT_MS = 8000
 
@@ -67,13 +71,25 @@ async function deliver(
   return { webhookId: webhook.id, url: webhook.url, ok, statusCode, error, deliveryId: delivery.id }
 }
 
-// Fire every active webhook that listens to this event for the given plan.
+// Fire every active webhook that listens to this event.
+//
+// opts.sellerId: when set (order events), producer-owned endpoints (Webhook.userId)
+// only fire for their own orders; admin-registered plan endpoints (userId null)
+// keep firing for every order on that plan. Without sellerId (subscription
+// events) only admin-registered plan endpoints apply.
 export async function dispatchWebhooks(
   event: WebhookEvent,
   plan: string,
   payload: Record<string, unknown>,
+  opts?: { sellerId?: string },
 ): Promise<DeliveryResult[]> {
-  const hooks = await db.webhook.findMany({ where: { active: true, plan } })
+  const hooks = await db.webhook.findMany({
+    where: {
+      active: true,
+      plan,
+      ...(opts?.sellerId ? { OR: [{ userId: opts.sellerId }, { userId: null }] } : {}),
+    },
+  })
   const matches = hooks.filter((w) =>
     w.events
       .split(',')
