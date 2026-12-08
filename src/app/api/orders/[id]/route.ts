@@ -2,6 +2,7 @@ import { db } from '@/lib/db'
 import { requireUser, handleRouteError, jsonError, audit, notifyAdmins } from '@/lib/session'
 import { dispatchWebhooks } from '@/lib/webhooks'
 import { sendMetaPurchase, sendUtmifyConversion } from '@/lib/tracking'
+import { applyBalanceChange } from '@/lib/balance'
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -45,11 +46,22 @@ export async function PATCH(req: Request, { params }: Ctx) {
 
     const body = (await req.json()) as { action?: string; reason?: string }
     if (body.action === 'approve') {
+      const wasApproved = order.status === 'APPROVED'
       const updated = await db.order.update({
         where: { id },
         data: { status: 'APPROVED', reviewedAt: new Date(), rejectReason: null },
       })
       await audit(user.id, 'order.approved', { orderNumber: order.number })
+      // Saldo: credita o total da venda no produtor (so na primeira aprovacao).
+      if (!wasApproved) {
+        await applyBalanceChange({
+          userId: order.sellerId,
+          amountKz: order.totalKz,
+          kind: 'SALE',
+          orderNumber: order.number,
+          note: order.product.title,
+        }).catch((e) => console.error('[rivo:balance]', e))
+      }
       if (user.role === 'ADMIN' && order.sellerId !== user.id) {
         await db.notification.create({
           data: {
@@ -116,10 +128,21 @@ export async function PATCH(req: Request, { params }: Ctx) {
     }
     if (body.action === 'reject') {
       const reason = (body.reason ?? '').trim().slice(0, 300) || 'Pagamento nao confirmado.'
+      const wasApproved = order.status === 'APPROVED'
       const updated = await db.order.update({
         where: { id },
         data: { status: 'REJECTED', reviewedAt: new Date(), rejectReason: reason },
       })
+      // Saldo: se a encomenda estava aprovada, reverte o credito da venda.
+      if (wasApproved) {
+        await applyBalanceChange({
+          userId: order.sellerId,
+          amountKz: -order.totalKz,
+          kind: 'SALE_REVERT',
+          orderNumber: order.number,
+          note: 'Aprovacao revertida',
+        }).catch((e) => console.error('[rivo:balance]', e))
+      }
       await audit(user.id, 'order.rejected', { orderNumber: order.number, reason })
       if (user.role === 'ADMIN' && order.sellerId !== user.id) {
         await db.notification.create({
@@ -134,10 +157,21 @@ export async function PATCH(req: Request, { params }: Ctx) {
       return Response.json({ ok: true, order: updated })
     }
     if (body.action === 'reset') {
+      const wasApproved = order.status === 'APPROVED'
       const updated = await db.order.update({
         where: { id },
         data: { status: 'PROOF_SENT', reviewedAt: null, rejectReason: null },
       })
+      // Saldo: volta a revisao = retira o credito da venda.
+      if (wasApproved) {
+        await applyBalanceChange({
+          userId: order.sellerId,
+          amountKz: -order.totalKz,
+          kind: 'SALE_REVERT',
+          orderNumber: order.number,
+          note: 'Encomenda devolvida para revisao',
+        }).catch((e) => console.error('[rivo:balance]', e))
+      }
       await audit(user.id, 'order.reset', { orderNumber: order.number })
       return Response.json({ ok: true, order: updated })
     }

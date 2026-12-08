@@ -13,6 +13,7 @@ import { db } from '@/lib/db'
 import { audit } from '@/lib/session'
 import { dispatchWebhooks } from '@/lib/webhooks'
 import { sendMetaPurchase, sendUtmifyConversion } from '@/lib/tracking'
+import { applyBalanceChange } from '@/lib/balance'
 import { shouldAutoApprove, type ProofAnalysis } from '@/lib/ai'
 
 export async function maybeAutoApprove(orderId: string, analysis: ProofAnalysis): Promise<boolean> {
@@ -77,6 +78,15 @@ export async function maybeAutoApprove(orderId: string, analysis: ProofAnalysis)
         kind: 'ORDER',
       },
     })
+
+    // Saldo: credita o total da venda no produtor.
+    await applyBalanceChange({
+      userId: order.sellerId,
+      amountKz: order.totalKz,
+      kind: 'SALE',
+      orderNumber: order.number,
+      note: order.product.title,
+    }).catch((e) => console.error('[rivo:balance]', e))
 
     // Same integration chain as manual approval (best-effort, never blocks).
     const plan = order.seller.subscription?.plan ?? 'STARTER'

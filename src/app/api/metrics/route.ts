@@ -61,6 +61,7 @@ export async function GET(req: Request) {
     })
 
     const subscription = await getFreshSubscription(user.id)
+    const me = await db.user.findUnique({ where: { id: user.id }, select: { balanceKz: true } })
     const productsCount = await db.product.count({ where: { sellerId: user.id } })
     const bumpsCount = await db.orderBump.count({
       where: { product: { sellerId: user.id } },
@@ -86,6 +87,7 @@ export async function GET(req: Request) {
       subscription,
       productsCount,
       bumpsCount,
+      balanceKz: me?.balanceKz ?? 0,
     })
   } catch (err) {
     return handleRouteError(err)
