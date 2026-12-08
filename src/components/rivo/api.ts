@@ -430,7 +430,7 @@ export function downloadCsv(filename: string, rows: Array<Record<string, unknown
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
+  a.download = filename
   a.click()
   URL.revokeObjectURL(url)
-  a.download = filename
 }
