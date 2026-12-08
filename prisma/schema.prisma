@@ -19,6 +19,7 @@ model User {
   phone        String?
   passwordHash String
   role         String               @default("PRODUCER") // PRODUCER | ADMIN
+  balanceKz    Int                  @default(0) // saldo do produtor em Kwanzas: creditado por vendas aprovadas + ajustes do admin
   autoApproveAI Boolean             @default(false) // agente: liberta encomendas sozinho quando todos os criterios passam
   agentMinConfidence Int           @default(85) // agente: confianca minima (70-100) para aprovar automaticamente
   createdAt    DateTime             @default(now())
@@ -32,6 +33,7 @@ model User {
   notifications Notification[]
   auditLogs    AuditLog[]
   agentLogs    AgentLog[]
+  balanceEvents BalanceEvent[]
 }
 
 model Session {
@@ -223,6 +225,21 @@ model Notification {
   kind      String   @default("INFO") // INFO | ORDER | SUBSCRIPTION | ALERT
   read      Boolean  @default(false)
   createdAt DateTime @default(now())
+}
+
+model BalanceEvent {
+  id             String   @id @default(cuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amountKz       Int      // assinado: positivo = credito, negativo = debito
+  balanceAfterKz Int      // saldo do produtor apos este movimento
+  kind           String   // SALE | SALE_REVERT | ADMIN_ADJUST
+  note           String?
+  orderNumber    Int?     // preenchido quando o movimento vem de uma encomenda
+  byAdminName    String?  // preenchido em ajustes manuais do admin
+  createdAt      DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 model AuditLog {
