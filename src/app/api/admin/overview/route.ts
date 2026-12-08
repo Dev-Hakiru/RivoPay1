@@ -9,6 +9,7 @@ import {
   getFreshSubscription,
 } from '@/lib/session'
 import { dispatchWebhooks, testWebhookById } from '@/lib/webhooks'
+import { applyBalanceChange } from '@/lib/balance'
 
 // Big admin overview: sellers, subscriptions, plan revenue, reports, audit logs, webhooks.
 export async function GET() {
@@ -73,6 +74,12 @@ export async function GET() {
 
     const webhooks = await db.webhook.findMany({ orderBy: { plan: 'asc' } })
 
+    const balanceEvents = await db.balanceEvent.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 80,
+      include: { user: { select: { name: true, email: true } } },
+    })
+
     const activeSubs = sellers.filter((s) => s.subscription?.status === 'ACTIVE').length
     const trialSubs = sellers.filter((s) => s.subscription?.status === 'TRIALING').length
     const expiredSubs = sellers.filter((s) => s.subscription?.status === 'EXPIRED').length
@@ -102,6 +109,7 @@ export async function GET() {
           productsCount: pc?._count.id ?? 0,
           approvedOrders: agg?._count.id ?? 0,
           approvedKz: agg?._sum.totalKz ?? 0,
+          balanceKz: s.balanceKz,
         }
       }),
       subPayments: subPayments.map((p) => ({
@@ -130,6 +138,7 @@ export async function GET() {
         ordersCount: totals._count.id,
         ordersApproved: approvedTotals._count.id,
         gmvKz: approvedTotals._sum.totalKz ?? 0,
+        producersBalanceKz: sellers.reduce((acc, s) => acc + s.balanceKz, 0),
       },
       reports: {
         revenueByPlan: Array.from(revenueByPlanMap.values()).sort((a, b) => b.kz - a.kz),
@@ -143,6 +152,19 @@ export async function GET() {
         createdAt: a.createdAt,
       })),
       webhooks,
+      balanceEvents: balanceEvents.map((e) => ({
+        id: e.id,
+        userId: e.userId,
+        userName: e.user.name,
+        userEmail: e.user.email,
+        amountKz: e.amountKz,
+        balanceAfterKz: e.balanceAfterKz,
+        kind: e.kind,
+        note: e.note,
+        orderNumber: e.orderNumber,
+        byAdminName: e.byAdminName,
+        createdAt: e.createdAt,
+      })),
     })
   } catch (err) {
     return handleRouteError(err)
@@ -156,6 +178,8 @@ type AdminAction = {
   webhookId?: string
   plan?: string
   days?: number
+  amountKz?: number
+  note?: string
 }
 
 export async function POST(req: Request) {
@@ -290,6 +314,31 @@ export async function POST(req: Request) {
       await audit(admin.id, 'pixel.test', {})
       await notifyAdmins('Pixel testado', 'Evento tecnico Meta Pixel/CAPI e UTMify registado.', 'ALERT')
       return Response.json({ ok: true, tested: true })
+    }
+
+    // Admin adds/removes balance (Kwanzas) on a producer account.
+    if (body.action === 'addBalance' && body.userId) {
+      const target = await db.user.findUnique({ where: { id: body.userId } })
+      if (!target) return jsonError('Vendedor nao encontrado.', 404)
+      if (target.role !== 'PRODUCER') return jsonError('So podes ajustar o saldo de produtores.', 400)
+      const amount = Math.trunc(Number(body.amountKz))
+      if (!Number.isFinite(amount) || amount === 0) return jsonError('Valor invalido: indica um valor em Kwanzas diferente de zero.')
+      if (Math.abs(amount) > 100_000_000) return jsonError('Valor demasiado alto (maximo 100.000.000 Kz por ajuste).')
+      if (amount < 0 && target.balanceKz + amount < 0) return jsonError('O produtor nao tem saldo suficiente para remover esse valor.')
+      const event = await applyBalanceChange({
+        userId: target.id,
+        amountKz: amount,
+        kind: 'ADMIN_ADJUST',
+        note: body.note ?? null,
+        byAdminName: admin.name,
+      })
+      await audit(admin.id, 'balance.admin_adjust', {
+        userId: target.id,
+        amountKz: amount,
+        note: body.note ?? null,
+        balanceAfterKz: event?.balanceAfterKz ?? null,
+      })
+      return Response.json({ ok: true, event, balanceKz: event?.balanceAfterKz ?? target.balanceKz })
     }
 
     return jsonError('Accao invalida.')

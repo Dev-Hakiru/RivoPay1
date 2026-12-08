@@ -120,6 +120,7 @@ export type Metrics = {
   approvedCount: number
   pendingCount: number
   ordersCount: number
+  balanceKz?: number
   series: Array<{ date: string; count: number; kz: number }>
   topProducts: Array<{ title: string; count: number; kz: number }>
   recentOrders: Array<{
@@ -177,6 +178,20 @@ export type Customer = {
   lastOrderAt: string
 }
 
+export type BalanceEventRow = {
+  id: string
+  userId: string
+  userName?: string
+  userEmail?: string
+  amountKz: number
+  balanceAfterKz: number
+  kind: string
+  note: string | null
+  orderNumber: number | null
+  byAdminName: string | null
+  createdAt: string
+}
+
 export type AdminOverview = {
   sellers: Array<{
     id: string
@@ -187,6 +202,7 @@ export type AdminOverview = {
     productsCount: number
     approvedOrders: number
     approvedKz: number
+    balanceKz: number
   }>
   subPayments: SubscriptionPayment[]
   stats: {
@@ -199,6 +215,7 @@ export type AdminOverview = {
     ordersCount: number
     ordersApproved: number
     gmvKz: number
+    producersBalanceKz: number
   }
   reports: {
     revenueByPlan: Array<{ plan: string; kz: number; count: number }>
@@ -219,6 +236,7 @@ export type AdminOverview = {
     events: string
     active: boolean
   }>
+  balanceEvents?: BalanceEventRow[]
 }
 
 export type WebhookDeliveryRow = {
@@ -412,7 +430,7 @@ export function downloadCsv(filename: string, rows: Array<Record<string, unknown
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = filename
   a.click()
   URL.revokeObjectURL(url)
+  a.download = filename
 }
