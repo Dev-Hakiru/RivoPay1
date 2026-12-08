@@ -4,6 +4,6 @@ import { NextResponse } from "next/server";
 export async function GET() {
   return NextResponse.json({
     message: "RivoPay API",
-    build: "producer-balance-1",
+    build: "producer-balance-2",
   });
 }
