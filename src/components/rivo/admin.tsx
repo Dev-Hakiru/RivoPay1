@@ -8,11 +8,14 @@ import {
   FileSearch,
   FileText,
   Gem,
+  History,
   Layers,
   LogOut,
   Loader2,
+  Minus,
   Package,
   Plug,
+  Plus,
   Radar,
   RefreshCw,
   ScrollText,
@@ -21,6 +24,7 @@ import {
   Sparkles,
   Trash2,
   Users,
+  Wallet,
   X,
   Zap,
 } from 'lucide-react'
@@ -36,6 +40,7 @@ import {
   apiSend,
   downloadCsv,
   type AdminOverview,
+  type BalanceEventRow,
   type OrderFull,
   type OrderRow,
   type SessionUser,
@@ -280,10 +285,196 @@ function PlanDialog({ seller, onClose }: { seller: AdminOverview['sellers'][numb
   )
 }
 
+const BALANCE_QUICK = [5000, 10000, 25000, 50000]
+
+const BALANCE_KIND_LABEL: Record<string, string> = {
+  SALE: 'Venda aprovada',
+  SALE_REVERT: 'Reversao de venda',
+  ADMIN_ADJUST: 'Ajuste do admin',
+}
+
+function BalanceDialog({
+  seller,
+  onClose,
+  onChanged,
+}: {
+  seller: AdminOverview['sellers'][number]
+  onClose: () => void
+  onChanged: () => void
+}) {
+  const { toast } = useToast()
+  const [mode, setMode] = useState<'add' | 'remove'>('add')
+  const [amount, setAmount] = useState('')
+  const [note, setNote] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [events, setEvents] = useState<BalanceEventRow[] | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    apiGet<{ events: BalanceEventRow[] }>(`/api/admin/balance?userId=${seller.id}`)
+      .then((d) => {
+        if (alive) setEvents(d.events)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [seller.id])
+
+  const value = Math.round(Number(amount.replace(/[^\d]/g, '')) || 0)
+  const signed = mode === 'add' ? value : -value
+
+  async function apply() {
+    if (value <= 0) {
+      toast({ title: 'Erro', description: 'Indica um valor em Kwanzas maior que zero.', variant: 'destructive' })
+      return
+    }
+    setSaving(true)
+    try {
+      await apiSend('/api/admin/overview', 'POST', {
+        action: 'addBalance',
+        userId: seller.id,
+        amountKz: signed,
+        note: note.trim() || undefined,
+      })
+      toast({
+        title: mode === 'add' ? 'Saldo adicionado' : 'Saldo removido',
+        description: `${seller.name}: ${mode === 'add' ? '+' : '-'}${kz(value)}. O produtor recebeu uma notificacao.`,
+      })
+      onChanged()
+      onClose()
+    } catch (e) {
+      toast({ title: 'Erro', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="bg-black border-white/10 text-white max-w-md">
+        <DialogHeader>
+          <DialogTitle className="font-manrope">Saldo do produtor &mdash; {seller.name}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between rounded-lg border border-white/10 bg-white/5 px-3 py-2.5">
+            <span className="text-sm text-zinc-400">Saldo actual</span>
+            <span className="text-sm font-bold font-manrope text-white">{kz(seller.balanceKz)}</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              type="button"
+              variant={mode === 'add' ? 'default' : 'outline'}
+              className={mode === 'add' ? 'bg-[#ef233c] hover:bg-red-700 text-white' : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'}
+              onClick={() => setMode('add')}
+            >
+              <Plus className="w-4 h-4 mr-1" /> Adicionar
+            </Button>
+            <Button
+              type="button"
+              variant={mode === 'remove' ? 'default' : 'outline'}
+              className={mode === 'remove' ? 'bg-yellow-600 hover:bg-yellow-500 text-white' : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'}
+              onClick={() => setMode('remove')}
+            >
+              <Minus className="w-4 h-4 mr-1" /> Remover
+            </Button>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Valor (Kz)</Label>
+            <Input
+              inputMode="numeric"
+              placeholder="Ex: 25000"
+              className="bg-white/5 border-white/10 text-white"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value.replace(/[^\d]/g, ''))}
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {BALANCE_QUICK.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => setAmount(String(q))}
+                  className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/10 hover:text-white"
+                >
+                  +{new Intl.NumberFormat('pt-PT').format(q)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>Motivo (opcional)</Label>
+            <Input
+              placeholder="Ex: vendas da semana, correccao de saldo..."
+              className="bg-white/5 border-white/10 text-white"
+              value={note}
+              maxLength={300}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </div>
+
+          <Button
+            className="w-full bg-[#ef233c] hover:bg-red-700 text-white"
+            disabled={saving || value <= 0}
+            onClick={() => void apply()}
+          >
+            {saving ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : mode === 'add' ? (
+              <Plus className="w-4 h-4 mr-2" />
+            ) : (
+              <Minus className="w-4 h-4 mr-2" />
+            )}
+            {mode === 'add' ? 'Adicionar' : 'Remover'} {value > 0 ? kz(value) : 'saldo'}
+          </Button>
+
+          <div className="space-y-2 border-t border-white/5 pt-3">
+            <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-zinc-500 font-manrope">
+              <History className="w-3.5 h-3.5" /> Movimentos de saldo
+            </p>
+            <div className="max-h-44 overflow-y-auto thin-scroll space-y-1.5 pr-1">
+              {events === null ? (
+                <p className="text-xs text-zinc-600">A carregar movimentos...</p>
+              ) : events.length === 0 ? (
+                <p className="text-xs text-zinc-600">Ainda sem movimentos de saldo.</p>
+              ) : (
+                events.map((ev) => (
+                  <div key={ev.id} className="flex items-center justify-between gap-2 rounded-lg border border-white/5 bg-white/[0.02] px-2.5 py-1.5">
+                    <div className="min-w-0">
+                      <p className="text-xs text-zinc-300 truncate">
+                        {BALANCE_KIND_LABEL[ev.kind] ?? ev.kind}
+                        {ev.orderNumber ? ` · encomenda #${ev.orderNumber}` : ''}
+                        {ev.note ? ` · ${ev.note}` : ''}
+                      </p>
+                      <p className="text-[10px] text-zinc-600">
+                        {fmtDateTime(ev.createdAt)}
+                        {ev.byAdminName ? ` · por ${ev.byAdminName}` : ''}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className={`text-xs font-semibold ${ev.amountKz >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                        {ev.amountKz >= 0 ? '+' : '-'}{kz(Math.abs(ev.amountKz))}
+                      </p>
+                      <p className="text-[10px] text-zinc-600">saldo: {kz(ev.balanceAfterKz)}</p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function SellersSection() {
   const { toast } = useToast()
   const { data, loading, load } = useOverview()
   const [planTarget, setPlanTarget] = useState<AdminOverview['sellers'][number] | null>(null)
+  const [balanceTarget, setBalanceTarget] = useState<AdminOverview['sellers'][number] | null>(null)
 
   async function activate(userId: string) {
     try {
@@ -299,7 +490,9 @@ function SellersSection() {
     <div className="space-y-5">
       <div>
         <h2 className="text-2xl font-bold font-manrope text-white">Vendedores</h2>
-        <p className="text-sm text-zinc-500">{data?.stats.sellers ?? 0} produtores registados na plataforma.</p>
+        <p className="text-sm text-zinc-500">
+          {data?.stats.sellers ?? 0} produtores registados na plataforma · saldo total dos produtores: {kz(data?.stats.producersBalanceKz ?? 0)}
+        </p>
       </div>
 
       {loading ? (
@@ -312,9 +505,12 @@ function SellersSection() {
                 <p className="text-sm text-white font-medium truncate">{s.name}</p>
                 <p className="text-xs text-zinc-500 truncate">{s.email} &middot; desde {fmtDate(s.createdAt)}</p>
               </div>
-              <div className="flex items-center gap-2 text-xs text-zinc-400">
+              <div className="flex items-center gap-2 text-xs text-zinc-400 flex-wrap">
                 <span className="flex items-center gap-1"><Package className="w-3 h-3" /> {s.productsCount} produtos</span>
                 <span>{s.approvedOrders} vendas &middot; {kz(s.approvedKz)}</span>
+                <span className="flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-zinc-300">
+                  <Wallet className="w-3 h-3 text-[#ef233c]" /> Saldo: {kz(s.balanceKz)}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 {s.subscription && (
@@ -323,6 +519,14 @@ function SellersSection() {
                   </span>
                 )}
                 <StatusBadge status={s.subscription?.status ?? 'EXPIRED'} />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 text-xs"
+                  onClick={() => setBalanceTarget(s)}
+                >
+                  <Wallet className="w-3 h-3 mr-1" /> Saldo
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -352,6 +556,14 @@ function SellersSection() {
             setPlanTarget(null)
             load()
           }}
+        />
+      )}
+
+      {balanceTarget && (
+        <BalanceDialog
+          seller={balanceTarget}
+          onClose={() => setBalanceTarget(null)}
+          onChanged={load}
         />
       )}
     </div>
@@ -692,12 +904,13 @@ function ReportsSection() {
         <p className="text-sm text-zinc-500">A calcular relatorios...</p>
       ) : (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             {[
               { label: 'Receita dos planos', value: kz(data?.stats.planRevenueKz ?? 0), hint: 'Soma de todos os pagamentos de planos aprovados' },
               { label: 'Conversao para plano pago', value: String(data?.stats.convertedUsers ?? 0), hint: 'Vendedores com pagamento aprovado' },
               { label: 'Activações de assinaturas', value: String(data?.stats.activeSubs ?? 0), hint: 'Assinaturas pagas dentro da validade' },
               { label: 'GMV aprovado', value: kz(data?.stats.gmvKz ?? 0), hint: `${data?.stats.ordersApproved ?? 0} de ${data?.stats.ordersCount ?? 0} encomendas` },
+              { label: 'Saldo dos produtores', value: kz(data?.stats.producersBalanceKz ?? 0), hint: 'Somatorio do saldo dos produtores em Kwanzas' },
             ].map((c) => (
               <div key={c.label} className="rounded-xl border border-white/10 bg-white/[0.02] p-5">
                 <p className="text-xs uppercase tracking-widest text-zinc-500 font-manrope mb-2">{c.label}</p>
