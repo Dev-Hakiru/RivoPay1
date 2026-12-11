@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { ArrowRight, Gem, LogOut, X } from 'lucide-react'
+import { ArrowRight, Gem, LogOut, Wallet, X } from 'lucide-react'
 import { apiSend, apiGet, type SessionUser, type Subscription, type NotificationItem } from '@/components/rivo/api'
+import { kz } from '@/lib/rivo'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -288,8 +289,36 @@ export function AuthDialog({
 
 export function TopBarUserMenu({ user, onLogout }: { user: SessionUser; onLogout: () => void }) {
   const { toast } = useToast()
+  // Saldo do produtor (Kwanzas): o proprio componente busca as metricas para
+  // funcionar em qualquer pagina do painel sem alterar os chamadores.
+  // Escondido para ADMIN — saldo e conceito de produtor.
+  const [balanceKz, setBalanceKz] = useState<number | null>(null)
+  const isProducer = user.role === 'PRODUCER'
+  useEffect(() => {
+    if (!isProducer) return
+    let alive = true
+    apiGet<{ balanceKz: number }>('/api/metrics')
+      .then((d) => {
+        if (alive) setBalanceKz(d.balanceKz)
+      })
+      .catch(() => {
+        if (alive) setBalanceKz(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [isProducer])
   return (
     <div className="flex items-center gap-3">
+      {isProducer && balanceKz !== null && (
+        <div
+          className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#ef233c]/40 bg-[#ef233c]/10"
+          title="Saldo disponivel: creditado quando as tuas encomendas sao aprovadas"
+        >
+          <Wallet className="w-3.5 h-3.5 text-[#ef233c]" />
+          <span className="text-xs font-semibold font-manrope text-white whitespace-nowrap">{kz(balanceKz)}</span>
+        </div>
+      )}
       <div className="hidden sm:block text-right">
         <div className="text-sm font-semibold font-manrope text-white leading-tight">{user.name}</div>
         <div className="text-[11px] text-zinc-500">{user.role === 'ADMIN' ? 'Administrador' : 'Produtor'}</div>
