@@ -425,7 +425,7 @@ export function ProductsSection({ adminView = false }: { adminView?: boolean }) 
                       <input type="file" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleProductFile(f) }} />
                     </label>
                   ))}
-                  <p className="text-[11px] text-zinc-600">Guardado de forma privada. O comprador so recebe acesso depois de aprovaress o pagamento.</p>
+                  <p className="text-[11px] text-zinc-600">Guardado de forma privada. O comprador so recebe acesso depois de aprovares o pagamento.</p>
                 </div>
                 <div className="space-y-1.5">
                   <Label>Ou ligacao externa de entrega (HTTPS, opcional)</Label>
