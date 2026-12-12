@@ -174,9 +174,15 @@ export function ProductsSection({ adminView = false }: { adminView?: boolean }) 
   }
 
   async function remove(p: Product) {
-    await apiSend(`/api/products/${p.id}`, 'DELETE')
-    toast({ title: 'Produto removido' })
-    await load()
+    try {
+      await apiSend(`/api/products/${p.id}`, 'DELETE')
+      toast({ title: 'Produto removido' })
+      await load()
+    } catch (e) {
+      // Ex.: produto com encomendas no historico — o backend responde 409 com
+      // uma mensagem amigavel (P2003); mostra-a em vez de falhar em silencio.
+      toast({ title: 'Nao foi possivel eliminar o produto', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    }
   }
 
   function copyCheckoutLink(p: Product) {
