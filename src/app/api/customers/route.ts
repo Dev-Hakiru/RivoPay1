@@ -8,6 +8,9 @@ export async function GET(req: Request) {
     const orders = await db.order.findMany({
       where: scopeAll ? {} : { sellerId: user.id },
       orderBy: { createdAt: 'desc' },
+      // 🔒 SEGURANÇA [A10]: limite duro — sem take, um produtor com muitas
+      // encomendas rebentava a memória da função serverless (CWE-400).
+      take: 5000,
     })
 
     const map = new Map<string, {

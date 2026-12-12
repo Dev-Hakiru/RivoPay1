@@ -85,42 +85,59 @@ export async function POST(req: Request) {
     const manualReference = provider === 'PAYPAY' ? product.paypayReference : product.ekwanzaReference
     const reference = (manualReference ?? '').trim() || genReference()
 
-    const last = await db.order.findFirst({ orderBy: { number: 'desc' }, select: { number: true } })
-    const number = (last?.number ?? 0) + 1
+    // 🔒 SEGURANÇA [VULN-NUM-RACE]: número de encomenda à prova de corrida
+    // (CWE-367). Ler max+1 fora de transação deixava duas compras concorrentes
+    // com o MESMO número — a segunda rebentava no @unique e devolvia 500 ao
+    // comprador. Aqui o @unique é o árbitro: cria-se com o candidato e, em
+    // caso de colisão (P2002), re-lê o max e tenta de novo.
+    const isUniqueViolation = (e: unknown): boolean =>
+      typeof e === 'object' && e !== null && (e as { code?: string }).code === 'P2002'
 
     const utm = body.utm ?? {}
     const cut = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 300) : null)
 
-    const order = await db.order.create({
-      data: {
-        number,
-        sellerId: product.sellerId,
-        productId: product.id,
-        buyerName,
-        buyerEmail,
-        buyerPhone,
-        productKz,
-        bumpKz,
-        discountKz,
-        totalKz,
-        status: 'PENDING',
-        provider,
-        entity,
-        reference,
-        utmSource: cut(utm.utm_source),
-        utmMedium: cut(utm.utm_medium),
-        utmCampaign: cut(utm.utm_campaign),
-        utmContent: cut(utm.utm_content),
-        utmTerm: cut(utm.utm_term),
-        srcParam: cut(utm.src),
-        sckParam: cut(utm.sck),
-      },
-    })
+    let order: Awaited<ReturnType<typeof db.order.create>> | null = null
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const last = await db.order.findFirst({ orderBy: { number: 'desc' }, select: { number: true } })
+      const candidate = (last?.number ?? 0) + 1
+      try {
+        order = await db.order.create({
+          data: {
+            number: candidate,
+            sellerId: product.sellerId,
+            productId: product.id,
+            buyerName,
+            buyerEmail,
+            buyerPhone,
+            productKz,
+            bumpKz,
+            discountKz,
+            totalKz,
+            status: 'PENDING',
+            provider,
+            entity,
+            reference,
+            utmSource: cut(utm.utm_source),
+            utmMedium: cut(utm.utm_medium),
+            utmCampaign: cut(utm.utm_campaign),
+            utmContent: cut(utm.utm_content),
+            utmTerm: cut(utm.utm_term),
+            srcParam: cut(utm.src),
+            sckParam: cut(utm.sck),
+          },
+        })
+        break
+      } catch (e) {
+        if (isUniqueViolation(e) && attempt < 4) continue
+        throw e
+      }
+    }
+    if (!order) return jsonError('Sistema ocupado. Tenta de novo em segundos.', 503)
 
     await db.notification.create({
       data: {
         userId: product.sellerId,
-        title: `Nova encomenda #${number}`,
+        title: `Nova encomenda #${order.number}`,
         body: `${buyerName} registou uma encomenda de ${product.title}. Aguarda comprovativo.`,
         kind: 'ORDER',
       },

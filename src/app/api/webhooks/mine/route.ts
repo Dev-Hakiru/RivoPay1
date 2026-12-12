@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { requireUser, handleRouteError, jsonError } from '@/lib/session'
-import { testWebhookById } from '@/lib/webhooks'
+import { testWebhookById, assertSafeWebhookUrl } from '@/lib/webhooks'
 
 // Producer-owned webhook endpoints (Integracoes tab).
 // Unlike the admin plan-level webhooks (/api/webhooks), these belong to a
@@ -68,6 +68,13 @@ export async function POST(req: Request) {
 
     const url = (body.url ?? '').trim()
     if (!/^https:\/\/.+/.test(url)) return jsonError('O endpoint deve ser um URL HTTPS valido.')
+    // 🔒 SEGURANÇA [VULN-SSRF]: falha cedo no registo (localhost, IPs privados,
+    // link-local/IMDS, credenciais na URL) — não apenas no momento do despacho.
+    try {
+      assertSafeWebhookUrl(url)
+    } catch {
+      return jsonError('URL nao permitido: apenas hosts publicos em HTTPS.')
+    }
     const count = await db.webhook.count({ where: { userId: user.id } })
     if (count >= 5) return jsonError('Limite de 5 webhooks por produtor atingido.')
     const sub = await db.subscription.findUnique({
@@ -99,6 +106,12 @@ export async function PATCH(req: Request) {
     const data: Record<string, unknown> = {}
     if (typeof body.url === 'string') {
       if (!/^https:\/\/.+/.test(body.url.trim())) return jsonError('O endpoint deve ser um URL HTTPS valido.')
+      // 🔒 SEGURANÇA [VULN-SSRF]: fail-fast também na actualização.
+      try {
+        assertSafeWebhookUrl(body.url.trim())
+      } catch {
+        return jsonError('URL nao permitido: apenas hosts publicos em HTTPS.')
+      }
       data.url = body.url.trim().slice(0, 500)
     }
     if (typeof body.secret === 'string') data.secret = body.secret.trim().slice(0, 200) || null
