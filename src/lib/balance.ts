@@ -19,21 +19,25 @@ export async function applyBalanceChange(params: {
   const amount = Math.trunc(params.amountKz)
   if (amount === 0) return null
 
-  const updated = await db.user.update({
-    where: { id: params.userId },
-    data: { balanceKz: { increment: amount } },
-  })
-
-  const event = await db.balanceEvent.create({
-    data: {
-      userId: params.userId,
-      amountKz: amount,
-      balanceAfterKz: updated.balanceKz,
-      kind: params.kind,
-      note: params.note?.slice(0, 300) || null,
-      orderNumber: params.orderNumber ?? null,
-      byAdminName: params.byAdminName?.slice(0, 120) || null,
-    },
+  // 🔒 SEGURANÇA [VULN-RACE-2]: incremento do saldo + registo no ledger dentro
+  // da MESMA transação — se o processo morrer a meio, ou o saldo move com o
+  // seu evento, ou nada acontece (CWE-367 / atomicidade, Lei 8).
+  const event = await db.$transaction(async (tx) => {
+    const updated = await tx.user.update({
+      where: { id: params.userId },
+      data: { balanceKz: { increment: amount } },
+    })
+    return tx.balanceEvent.create({
+      data: {
+        userId: params.userId,
+        amountKz: amount,
+        balanceAfterKz: updated.balanceKz,
+        kind: params.kind,
+        note: params.note?.slice(0, 300) || null,
+        orderNumber: params.orderNumber ?? null,
+        byAdminName: params.byAdminName?.slice(0, 120) || null,
+      },
+    })
   })
 
   await db.notification.create({

@@ -83,13 +83,17 @@ export async function initUpload(opts: {
   return id
 }
 
-export async function appendChunk(uploadId: string, base64: string): Promise<number> {
+export async function appendChunk(uploadId: string, base64: string, ownerId?: string): Promise<number> {
   const id = safeId(uploadId)
   if (!id) throw new Error('upload_invalido')
   const buf = Buffer.from(base64, 'base64')
   if (buf.length === 0 || buf.length > MAX_CHUNK_BYTES * 2) throw new Error('chunk_invalido')
 
-  const file = await db.storedFile.findUnique({ where: { id } })
+  // 🔒 SEGURANÇA [VULN-IDOR-UP]: quando ownerId vem da sessão, o chunk só é
+  // aceite se o upload pertence ao próprio utilizador (CWE-639, Lei 6).
+  const file = await db.storedFile.findFirst({
+    where: ownerId ? { id, ownerId } : { id },
+  })
   if (!file || file.status !== 'PENDING') throw new Error('upload_invalido')
 
   const before = await db.storedFileChunk.aggregate({ where: { fileId: id }, _sum: { size: true } })
@@ -115,10 +119,14 @@ export async function appendChunk(uploadId: string, base64: string): Promise<num
   return after._sum.size ?? received + buf.length
 }
 
-export async function finishUpload(uploadId: string): Promise<{ url: string; meta: FileMeta }> {
+export async function finishUpload(uploadId: string, ownerId?: string): Promise<{ url: string; meta: FileMeta }> {
   const id = safeId(uploadId)
   if (!id) throw new Error('upload_invalido')
-  const file = await db.storedFile.findUnique({ where: { id } })
+  // 🔒 SEGURANÇA [VULN-IDOR-UP]: finalizar upload de outro utilizador é
+  // proibido — filtro por dono da sessão (Lei 6).
+  const file = await db.storedFile.findFirst({
+    where: ownerId ? { id, ownerId } : { id },
+  })
   if (!file || file.status !== 'PENDING') throw new Error('upload_invalido')
 
   const chunks = await db.storedFileChunk.findMany({ where: { fileId: id }, orderBy: { seq: 'asc' } })
@@ -145,11 +153,13 @@ export async function finishUpload(uploadId: string): Promise<{ url: string; met
   return { url: `/api/files/${finalName}`, meta }
 }
 
-export async function abortUpload(uploadId: string): Promise<void> {
+export async function abortUpload(uploadId: string, ownerId?: string): Promise<void> {
   const id = safeId(uploadId)
   if (!id) return
   // Cascade removes any buffered chunks.
-  await db.storedFile.deleteMany({ where: { id, status: 'PENDING' } }).catch(() => {})
+  await db.storedFile
+    .deleteMany({ where: ownerId ? { id, ownerId, status: 'PENDING' } : { id, status: 'PENDING' } })
+    .catch(() => {})
 }
 
 export async function readStoredFile(name: string): Promise<{ meta: FileMeta; bytes: Buffer } | null> {

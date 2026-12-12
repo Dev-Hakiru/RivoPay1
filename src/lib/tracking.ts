@@ -46,8 +46,10 @@ export async function sendMetaPurchase(sellerId: string, input: MetaPurchaseInpu
     ],
   }
   try {
+    // 🔒 SEGURANÇA [VULN-PATH-INJ]: pixelId é input do produtor — codificado
+    // para não injectar segmentos de path/query na URL da Graph API (CWE-20).
     const res = await fetch(
-      `https://graph.facebook.com/v19.0/${intg.pixelId}/events?access_token=${encodeURIComponent(intg.accessToken)}`,
+      `https://graph.facebook.com/v19.0/${encodeURIComponent(intg.pixelId)}/events?access_token=${encodeURIComponent(intg.accessToken)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

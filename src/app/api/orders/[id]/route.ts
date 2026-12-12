@@ -46,22 +46,28 @@ export async function PATCH(req: Request, { params }: Ctx) {
 
     const body = (await req.json()) as { action?: string; reason?: string }
     if (body.action === 'approve') {
-      const wasApproved = order.status === 'APPROVED'
-      const updated = await db.order.update({
-        where: { id },
+      // 🔒 SEGURANÇA [VULN-RACE-1]: transição de estado ATÓMICA (updateMany com
+      // guarda de estado no WHERE). Duas aprovações concorrentes: só a primeira
+      // obtém count=1 e credita saldo/dispara integrações — a segunda é no-op
+      // (previne crédito duplo e webhooks duplicados, CWE-367 / Lei 8).
+      const moved = await db.order.updateMany({
+        where: { id, status: { not: 'APPROVED' } },
         data: { status: 'APPROVED', reviewedAt: new Date(), rejectReason: null },
       })
+      if (moved.count === 0) {
+        const cur = await db.order.findUnique({ where: { id } })
+        return Response.json({ ok: true, order: cur, alreadyApproved: true })
+      }
+      const updated = await db.order.findUnique({ where: { id } })
       await audit(user.id, 'order.approved', { orderNumber: order.number })
       // Saldo: credita o total da venda no produtor (so na primeira aprovacao).
-      if (!wasApproved) {
-        await applyBalanceChange({
-          userId: order.sellerId,
-          amountKz: order.totalKz,
-          kind: 'SALE',
-          orderNumber: order.number,
-          note: order.product.title,
-        }).catch((e) => console.error('[rivo:balance]', e))
-      }
+      await applyBalanceChange({
+        userId: order.sellerId,
+        amountKz: order.totalKz,
+        kind: 'SALE',
+        orderNumber: order.number,
+        note: order.product.title,
+      }).catch((e) => console.error('[rivo:balance]', e))
       if (user.role === 'ADMIN' && order.sellerId !== user.id) {
         await db.notification.create({
           data: {
@@ -128,13 +134,15 @@ export async function PATCH(req: Request, { params }: Ctx) {
     }
     if (body.action === 'reject') {
       const reason = (body.reason ?? '').trim().slice(0, 300) || 'Pagamento nao confirmado.'
-      const wasApproved = order.status === 'APPROVED'
-      const updated = await db.order.update({
-        where: { id },
+      // 🔒 SEGURANÇA [VULN-RACE-1]: rejeição atômica — o estorno do saldo só
+      // corre quando a transição APPROVED -> REJECTED vence a corrida; a
+      // rejeição de encomendas não aprovadas corre num segundo passo sem
+      // estorno (nunca duplo estorno).
+      const fromApproved = await db.order.updateMany({
+        where: { id, status: 'APPROVED' },
         data: { status: 'REJECTED', reviewedAt: new Date(), rejectReason: reason },
       })
-      // Saldo: se a encomenda estava aprovada, reverte o credito da venda.
-      if (wasApproved) {
+      if (fromApproved.count === 1) {
         await applyBalanceChange({
           userId: order.sellerId,
           amountKz: -order.totalKz,
@@ -142,7 +150,17 @@ export async function PATCH(req: Request, { params }: Ctx) {
           orderNumber: order.number,
           note: 'Aprovacao revertida',
         }).catch((e) => console.error('[rivo:balance]', e))
+      } else {
+        const fromOther = await db.order.updateMany({
+          where: { id, status: { notIn: ['REJECTED', 'APPROVED'] } },
+          data: { status: 'REJECTED', reviewedAt: new Date(), rejectReason: reason },
+        })
+        if (fromOther.count === 0) {
+          const cur = await db.order.findUnique({ where: { id } })
+          return Response.json({ ok: true, order: cur, alreadyReviewed: true })
+        }
       }
+      const updated = await db.order.findUnique({ where: { id } })
       await audit(user.id, 'order.rejected', { orderNumber: order.number, reason })
       if (user.role === 'ADMIN' && order.sellerId !== user.id) {
         await db.notification.create({
@@ -157,13 +175,14 @@ export async function PATCH(req: Request, { params }: Ctx) {
       return Response.json({ ok: true, order: updated })
     }
     if (body.action === 'reset') {
-      const wasApproved = order.status === 'APPROVED'
-      const updated = await db.order.update({
-        where: { id },
+      // 🔒 SEGURANÇA [VULN-RACE-1]: reset atômico — estorno do saldo só quando
+      // a transição APPROVED -> PROOF_SENT vence; caso contrário, transição
+      // sem estorno. Nunca duplo estorno.
+      const fromApproved = await db.order.updateMany({
+        where: { id, status: 'APPROVED' },
         data: { status: 'PROOF_SENT', reviewedAt: null, rejectReason: null },
       })
-      // Saldo: volta a revisao = retira o credito da venda.
-      if (wasApproved) {
+      if (fromApproved.count === 1) {
         await applyBalanceChange({
           userId: order.sellerId,
           amountKz: -order.totalKz,
@@ -171,7 +190,17 @@ export async function PATCH(req: Request, { params }: Ctx) {
           orderNumber: order.number,
           note: 'Encomenda devolvida para revisao',
         }).catch((e) => console.error('[rivo:balance]', e))
+      } else {
+        const fromOther = await db.order.updateMany({
+          where: { id, status: { notIn: ['PROOF_SENT', 'APPROVED'] } },
+          data: { status: 'PROOF_SENT', reviewedAt: null, rejectReason: null },
+        })
+        if (fromOther.count === 0) {
+          const cur = await db.order.findUnique({ where: { id } })
+          return Response.json({ ok: true, order: cur, alreadyReviewed: true })
+        }
       }
+      const updated = await db.order.findUnique({ where: { id } })
       await audit(user.id, 'order.reset', { orderNumber: order.number })
       return Response.json({ ok: true, order: updated })
     }

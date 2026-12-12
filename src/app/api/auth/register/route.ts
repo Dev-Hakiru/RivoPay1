@@ -1,8 +1,14 @@
 import { db } from '@/lib/db'
 import { createSession, hashPassword, jsonError, handleRouteError } from '@/lib/session'
+import { rateLimit, clientIp } from '@/lib/ratelimit'
 
 export async function POST(req: Request) {
   try {
+    // 🔒 SEGURANÇA [VULN-BRUTE]: 3 registos por IP a cada 10 minutos — trava
+    // spam de contas TRIAL e enchimento da base (Lei 3).
+    if (!rateLimit(`register:${clientIp(req)}`, 3, 10 * 60_000)) {
+      return jsonError('Demasiados registos deste endereço. Tenta mais tarde.', 429)
+    }
     const body = (await req.json()) as {
       name?: string
       email?: string

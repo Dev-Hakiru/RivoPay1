@@ -10,6 +10,52 @@ export type WebhookEvent =
 
 const TIMEOUT_MS = 8000
 
+// 🔒 SEGURANÇA [VULN-SSRF]: o servidor faz fetch de URLs registadas por
+// produtores. Sem validação, um produtor podia apontar o webhook para
+// serviços internos ou metadata endpoints (CWE-918). Bloqueia: esquemas
+// não-HTTP(S), credenciais na URL, hostnames internos e IPs literais em
+// gamas privadas/link-local. Nota: DNS-rebinding continua fora do alcance
+// desta validação (mitigação completa exige pinning de resolução).
+export function assertSafeWebhookUrl(raw: string): void {
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    throw new Error('webhook_url_invalida')
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('webhook_url_invalida')
+  if (u.username || u.password) throw new Error('webhook_url_invalida')
+
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (!host) throw new Error('webhook_url_invalida')
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal') || host.endsWith('.local')) {
+    throw new Error('webhook_url_invalida')
+  }
+
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])]
+    const privateRanges =
+      a === 0 || // "this network"
+      a === 10 || // 10.0.0.0/8
+      a === 127 || // loopback
+      (a === 169 && b === 254) || // link-local / IMDS
+      (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12
+      (a === 192 && b === 168) || // 192.168.0.0/16
+      (a === 100 && b >= 64 && b <= 127) || // CGNAT
+      a >= 224 // multicast/reservado
+    if (privateRanges) throw new Error('webhook_url_invalida')
+  }
+
+  if (host.includes(':')) {
+    // IPv6 literal: bloqueia loopback, unique-local (fc00::/7) e link-local (fe80::/10).
+    const low = host.toLowerCase()
+    if (low === '::1' || low === '::' || low.startsWith('fc') || low.startsWith('fd') || low.startsWith('fe8') || low.startsWith('fe9') || low.startsWith('fea') || low.startsWith('feb')) {
+      throw new Error('webhook_url_invalida')
+    }
+  }
+}
+
 export type DeliveryResult = {
   webhookId: string
   url: string
@@ -37,6 +83,9 @@ async function deliver(
   let error: string | null = null
 
   try {
+    // 🔒 SEGURANÇA [VULN-SSRF]: valida a URL no ponto de uso (Lei 12), mesmo
+    // que o registo já tenha validado — zero-trust entre registo e despacho.
+    assertSafeWebhookUrl(webhook.url)
     const res = await fetch(webhook.url, {
       method: 'POST',
       headers: {

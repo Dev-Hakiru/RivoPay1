@@ -52,6 +52,9 @@ export async function createSession(userId: string): Promise<string> {
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
+    // 🔒 SEGURANÇA [VULN-COOKIE]: cookie de sessão nunca via HTTP em produção —
+    // previne interceptação em rede aberta (CWE-614). Local dev (http) continua a funcionar.
+    secure: process.env.NODE_ENV === 'production',
     path: '/',
     maxAge: 30 * 24 * 3600,
   })

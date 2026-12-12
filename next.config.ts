@@ -34,6 +34,29 @@ const nextConfig: NextConfig = {
   reactStrictMode: false,
   // Hide the floating "N" dev-tools badge that overlaps the footer links on mobile.
   devIndicators: false,
+  // 🔒 SEGURANÇA [VULN-HEADERS]: cabeçalhos de segurança em todas as rotas
+  // (Lei 15). CSP rigoroso fica documentado para fase 2 — exigiria nonces
+  // para os scripts inline do Next e testes de regressão visual.
+  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=(), payment=()",
+          },
+          {
+            key: "Strict-Transport-Security",
+            value: "max-age=63072000; includeSubDomains; preload",
+          },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

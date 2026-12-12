@@ -44,18 +44,19 @@ export async function POST(req: Request) {
       if (body.data.length > MAX_CHUNK_BYTES * 1.5) {
         return jsonError('Bloco demasiado grande.', 413)
       }
-      const received = await appendChunk(body.uploadId, body.data)
+      // 🔒 SEGURANÇA [VULN-IDOR-UP]: o dono da sessão tem de ser o dono do upload.
+      const received = await appendChunk(body.uploadId, body.data, user.id)
       return Response.json({ ok: true, received })
     }
 
     if (body.phase === 'finish') {
       if (typeof body.uploadId !== 'string') return jsonError('Pedido de upload invalido.')
-      const { url, meta } = await finishUpload(body.uploadId)
+      const { url, meta } = await finishUpload(body.uploadId, user.id)
       return Response.json({ ok: true, url, fileName: meta.fileName, size: meta.size })
     }
 
     if (body.phase === 'abort') {
-      if (typeof body.uploadId === 'string') await abortUpload(body.uploadId)
+      if (typeof body.uploadId === 'string') await abortUpload(body.uploadId, user.id)
       return Response.json({ ok: true })
     }
 

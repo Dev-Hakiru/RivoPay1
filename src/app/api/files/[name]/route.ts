@@ -4,6 +4,12 @@ import { db } from '@/lib/db'
 
 type Ctx = { params: Promise<{ name: string }> }
 
+// 🔒 SEGURANÇA [VULN-XSS-FILE]: só estas mimes podem ser servidas "inline".
+// Um upload IMAGE com mime text/html ou image/svg+xml servido inline no
+// mesmo origem seria XSS armazenado (CWE-79 / CWE-434). Tudo o resto sai
+// como attachment + octet-stream: o browser nunca interpreta o conteúdo.
+const INLINE_IMAGE_MIME = /^image\/(png|jpe?g|webp|gif|avif)$/i
+
 // GET /api/files/<id>.<ext>
 //  - IMAGE (capa/banner): publico — o checkout precisa de mostrar as imagens.
 //  - PRODUCT_FILE (ficheiro de entrega): privado. Aceita:
@@ -37,11 +43,12 @@ export async function GET(req: Request, { params }: Ctx) {
     }
 
     const safeName = meta.fileName.replace(/["\\\r\n]/g, '_') || name
+    const inline = meta.kind === 'IMAGE' && INLINE_IMAGE_MIME.test(meta.mime || '')
     return new Response(new Uint8Array(bytes), {
       headers: {
-        'Content-Type': meta.mime || 'application/octet-stream',
+        'Content-Type': inline ? (meta.mime || 'application/octet-stream').toLowerCase() : 'application/octet-stream',
         'Content-Length': String(bytes.length),
-        'Content-Disposition': `${meta.kind === 'IMAGE' ? 'inline' : 'attachment'}; filename="${safeName}"`,
+        'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${safeName}"`,
         'Cache-Control': meta.kind === 'IMAGE' ? 'public, max-age=31536000, immutable' : 'private, no-store',
       },
     })
