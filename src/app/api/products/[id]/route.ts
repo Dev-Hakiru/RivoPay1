@@ -166,7 +166,22 @@ export async function DELETE(_req: Request, { params }: Ctx) {
     const product = await db.product.findUnique({ where: { id } })
     if (!product) return jsonError('Produto nao encontrado.', 404)
     if (product.sellerId !== user.id && user.role !== 'ADMIN') return jsonError('Sem permissao.', 403)
-    await db.product.delete({ where: { id } })
+    try {
+      await db.product.delete({ where: { id } })
+    } catch (err) {
+      // P2003 = violacao de chave estrangeira (Order_productId_fkey): o produto
+      // tem encomendas no historico e apagar quebraria essas referencias. Em vez
+      // de um 500 opaco, responde 409 com instrucao clara — desactivar em vez de
+      // eliminar preserva o historico de vendas. Ocorrido em producao (Vercel)
+      // a 2026-12-12 como PrismaClientKnownRequestError sem tratamento.
+      if ((err as { code?: string } | null)?.code === 'P2003') {
+        return jsonError(
+          'Este produto tem encomendas no historico e nao pode ser eliminado. Desactiva-o para o esconder da loja e do checkout.',
+          409,
+        )
+      }
+      throw err
+    }
     return Response.json({ ok: true })
   } catch (err) {
     return handleRouteError(err)
