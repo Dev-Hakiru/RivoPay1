@@ -1,8 +1,13 @@
 import { db } from '@/lib/db'
+import { after } from 'next/server'
 import { jsonError, handleRouteError } from '@/lib/session'
 import { analyzeProofImage, computeProofHash } from '@/lib/ai'
 import { maybeAutoApprove } from '@/lib/autoapprove'
 import { logAgentAnalysis, logAgentError } from '@/lib/agentlog'
+
+// A analise IA corre em after() depois da resposta e pode levar ate ~25 s;
+// 60 s e o maximo do plano Hobby.
+export const maxDuration = 60
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -93,18 +98,23 @@ export async function PATCH(req: Request, { params }: Ctx) {
     })
 
     // AI proof analysis: automatic for image proofs, never blocks the buyer
-    // response. After storing the verdict, the order may be auto-released if
-    // the seller enabled it and every safety criterion passes.
+    // response. Runs via after() so the platform keeps the invocation alive
+    // after the response is sent (a bare fire-and-forget promise is frozen
+    // on serverless). After storing the verdict, the order may be
+    // auto-released if the seller enabled it and every safety criterion
+    // passes. The buyer status page also triggers POST /analyze as a
+    // redundant path with its own cooldown.
     if (proofUrl.startsWith('data:image')) {
       const startedAt = Date.now()
-      void analyzeProofImage(proofUrl, {
-        orderNumber: order.number,
-        expectedKz: order.totalKz,
-        expectedEntity: order.entity,
-        expectedReference: order.reference,
-        provider: order.provider,
-      })
-        .then(async (analysis) => {
+      after(async () => {
+        try {
+          const analysis = await analyzeProofImage(proofUrl, {
+            orderNumber: order.number,
+            expectedKz: order.totalKz,
+            expectedEntity: order.entity,
+            expectedReference: order.reference,
+            provider: order.provider,
+          })
           await db.order.update({
             where: { id: order.id },
             data: {
@@ -128,12 +138,12 @@ export async function PATCH(req: Request, { params }: Ctx) {
             reference: order.reference,
             durationMs: Date.now() - startedAt,
           })
-        })
-        .catch((e) => {
+        } catch (e) {
           const message = e instanceof Error ? e.message : String(e)
           console.error('[rivo:ai]', 'Auto proof analysis failed:', message)
-          void logAgentError({ sellerId: order.sellerId, orderId: order.id, orderNumber: order.number, reason: message.slice(0, 220), durationMs: Date.now() - startedAt })
-        })
+          await logAgentError({ sellerId: order.sellerId, orderId: order.id, orderNumber: order.number, reason: message.slice(0, 220), durationMs: Date.now() - startedAt })
+        }
+      })
     }
 
     return Response.json({

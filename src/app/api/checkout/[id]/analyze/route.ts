@@ -4,6 +4,10 @@ import { analyzeProofImage } from '@/lib/ai'
 import { maybeAutoApprove } from '@/lib/autoapprove'
 import { logAgentAnalysis, logAgentError } from '@/lib/agentlog'
 
+// A analise IA pode levar ate ~25 s (budget do ai.ts); 60 s e o maximo do
+// plano Hobby e da margem para modelos lentos ou free tier congestionado.
+export const maxDuration = 60
+
 type Ctx = { params: Promise<{ id: string }> }
 
 // Public (buyer-side) AI analysis trigger.
