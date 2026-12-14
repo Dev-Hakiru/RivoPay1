@@ -18,8 +18,8 @@ export async function POST(_req: Request, { params }: Ctx) {
     if (!order) return jsonError('Encomenda nao encontrada.', 404)
     if (order.sellerId !== user.id && user.role !== 'ADMIN') return jsonError('Sem permissao.', 403)
     if (!order.proofUrl) return jsonError('Esta encomenda ainda nao tem comprovativo.')
-    if (!order.proofUrl.startsWith('data:image')) {
-      return jsonError('A analise por IA esta disponivel apenas para comprovativos em imagem (JPG, PNG, WEBP).')
+    if (!/^data:(image|application\/pdf)/i.test(order.proofUrl)) {
+      return jsonError('A analise por IA esta disponivel apenas para comprovativos em imagem (JPG, PNG, WEBP) ou PDF.')
     }
 
     let startedAt = Date.now()

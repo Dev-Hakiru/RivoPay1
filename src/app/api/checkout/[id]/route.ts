@@ -97,14 +97,14 @@ export async function PATCH(req: Request, { params }: Ctx) {
       },
     })
 
-    // AI proof analysis: automatic for image proofs, never blocks the buyer
-    // response. Runs via after() so the platform keeps the invocation alive
-    // after the response is sent (a bare fire-and-forget promise is frozen
-    // on serverless). After storing the verdict, the order may be
+    // AI proof analysis: automatic for image AND PDF proofs, never blocks the
+    // buyer response. Runs via after() so the platform keeps the invocation
+    // alive after the response is sent (a bare fire-and-forget promise is
+    // frozen on serverless). After storing the verdict, the order may be
     // auto-released if the seller enabled it and every safety criterion
     // passes. The buyer status page also triggers POST /analyze as a
     // redundant path with its own cooldown.
-    if (proofUrl.startsWith('data:image')) {
+    if (/^data:(image|application\/pdf)/i.test(proofUrl)) {
       const startedAt = Date.now()
       after(async () => {
         try {

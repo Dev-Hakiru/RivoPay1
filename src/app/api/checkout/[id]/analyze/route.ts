@@ -20,7 +20,7 @@ type Ctx = { params: Promise<{ id: string }> }
 //
 // Safety rails:
 //   - order id is an unguessable cuid (same trust model as GET /api/checkout/[id]);
-//   - only runs while the order is PROOF_SENT and the proof is an image;
+//   - only runs while the order is PROOF_SENT and the proof is an image or PDF;
 //   - server-side rate limit: one run per AI_ANALYZE_COOLDOWN_MS per order;
 //   - returns only verdict-level info (no proof data, no seller data).
 const AI_ANALYZE_COOLDOWN_MS = 60_000
@@ -36,7 +36,7 @@ export async function POST(_req: Request, { params }: Ctx) {
     if (order.status !== 'PROOF_SENT') {
       return Response.json({ ok: true, skipped: 'estado_actual', verdict: order.aiVerdict ?? null })
     }
-    if (!order.proofUrl || !order.proofUrl.startsWith('data:image')) {
+    if (!order.proofUrl || !/^data:(image|application\/pdf)/i.test(order.proofUrl)) {
       return Response.json({ ok: true, skipped: 'sem_imagem' })
     }
     const last = order.aiAnalyzedAt?.getTime() ?? 0

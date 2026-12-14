@@ -58,12 +58,20 @@ function extractJson(text: string): unknown {
 // BMP, AVIF...) must be rejected with a friendly message instead of a raw
 // API error.
 const SUPPORTED_IMAGE_MIMES = /^data:image\/(jpeg|jpg|png|webp|gif);/i
+// Comprovativos em PDF (extrato do app do banco, ex.: BAI Multicaixa Express)
+// sao suportados: os modelos Gemini leem PDFs via data URL, sem conversao.
+const SUPPORTED_PDF_MIME = /^data:application\/pdf;/i
 const MAX_VISION_DATAURL_CHARS = 5_500_000 // ~4 MB binary after base64
+// PDFs podem ser maiores: o upload aceita 10 MB e o limite da API (20 MB por
+// pedido) da folga para ~13,9 M chars de base64.
+const MAX_PDF_DATAURL_CHARS = 13_900_000
 
-function buildPrompt(ctx: ProofContext): string {
+function buildPrompt(ctx: ProofContext, isPdf: boolean): string {
   const providerName = PROVIDER_NAMES[ctx.provider] ?? ctx.provider
   return [
-    'Analisa esta imagem de comprovativo de pagamento por referencia (Angola).',
+    isPdf
+      ? 'Analisa este documento PDF de comprovativo de pagamento por referencia (Angola).'
+      : 'Analisa esta imagem de comprovativo de pagamento por referencia (Angola).',
     `Contexto da encomenda #${ctx.orderNumber}:`,
     `- Valor esperado: ${ctx.expectedKz} Kz`,
     `- Entidade esperada: ${ctx.expectedEntity}`,
@@ -80,7 +88,7 @@ function buildPrompt(ctx: ProofContext): string {
     '- UNCERTAIN: imagem ilegivel, incompleta, sem dados suficientes ou inconsistente.',
     '- Inclui warnings quando detectares diferenca de valor, diferenca de referencia, imagem editada, qualidade baixa ou dados ilegiveis.',
     '- Sinais de fraude a procurar: areas recortadas ou coladas, fonte/tamanho inconsistente entre campos, valores sobrepostos a texto original, print reutilizado com dados de outra transacao, entidade ou referencia diferentes das esperadas, data no futuro ou com mais de 30 dias. Marca cada sinal como warning e reduz a confidence.',
-    '- Nao inventes dados: so reporta o que esta realmente legivel na imagem. Campo ilegivel = null.',
+    '- Nao inventes dados: so reporta o que esta realmente legivel no documento. Campo ilegivel = null.',
     '- confidence entre 0 e 100 reflete a certeza da analise.',
   ].join('\n')
 }
@@ -121,6 +129,8 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
           role: 'user',
           content: [
             { type: 'text', text: prompt },
+            // image_url leva imagem OU PDF: o layer OpenAI-compat do Gemini
+            // aceita data:application/pdf;base64 como documento inline.
             { type: 'image_url', image_url: { url: dataUrl } },
           ],
         },
@@ -185,14 +195,20 @@ async function callSandboxVision(dataUrl: string, prompt: string): Promise<strin
 }
 
 export async function analyzeProofImage(dataUrl: string, ctx: ProofContext): Promise<ProofAnalysis> {
-  if (!SUPPORTED_IMAGE_MIMES.test(dataUrl)) {
-    throw new Error('Formato de imagem nao suportado pela analise IA. Pede ao comprador para reenviar em JPG ou PNG.')
+  const isPdf = SUPPORTED_PDF_MIME.test(dataUrl)
+  if (!isPdf && !SUPPORTED_IMAGE_MIMES.test(dataUrl)) {
+    throw new Error('Formato de comprovativo nao suportado pela analise IA. Formatos aceites: JPG, PNG, WEBP, GIF e PDF.')
   }
-  if (dataUrl.length > MAX_VISION_DATAURL_CHARS) {
-    throw new Error('Comprovativo demasiado grande para analise IA (maximo ~4 MB). Pede uma versao mais leve.')
+  if (dataUrl.length > (isPdf ? MAX_PDF_DATAURL_CHARS : MAX_VISION_DATAURL_CHARS)) {
+    throw new Error('Comprovativo demasiado grande para analise IA (maximo ~9 MB em PDF, ~4 MB em imagem). Pede uma versao mais leve.')
   }
-  const prompt = buildPrompt(ctx)
+  const prompt = buildPrompt(ctx, isPdf)
   const apiKey = process.env.AI_API_KEY
+  if (isPdf && !apiKey) {
+    // O modelo de visao local (glm-4.6v) nao le PDFs; com AI_API_KEY o
+    // endpoint externo (Google AI Studio) le nativamente.
+    throw new Error('Analise de PDF temporariamente indisponivel. Pede ao comprador para reenviar em JPG ou PNG.')
+  }
   const content = apiKey
     ? await callExternalVision(dataUrl, prompt, apiKey)
     : await callSandboxVision(dataUrl, prompt)
