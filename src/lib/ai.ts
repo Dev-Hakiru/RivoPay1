@@ -88,7 +88,7 @@ function buildPrompt(ctx: ProofContext, isPdf: boolean): string {
     '- UNCERTAIN: imagem ilegivel, incompleta, sem dados suficientes ou inconsistente.',
     '- Inclui warnings quando detectares diferenca de valor, diferenca de referencia, imagem editada, qualidade baixa ou dados ilegiveis.',
     '- Sinais de fraude a procurar: areas recortadas ou coladas, fonte/tamanho inconsistente entre campos, valores sobrepostos a texto original, print reutilizado com dados de outra transacao, entidade ou referencia diferentes das esperadas, data no futuro ou com mais de 30 dias. Marca cada sinal como warning e reduz a confidence.',
-    '- Nao inventes dados: so reporta o que esta realmente legivel no documento. Campo ilegivel = null.',
+    '- Nao inventes dados: so reporta o que esta realmente legivel na imagem. Campo ilegivel = null.',
     '- confidence entre 0 e 100 reflete a certeza da analise.',
   ].join('\n')
 }
@@ -105,14 +105,17 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
-  // Budget: ~25 s total (configuravel via AI_BUDGET_MS, teto de 30 s). Na
+  // Budget: ~30 s total (configuravel via AI_BUDGET_MS, teto de 30 s). Na
   // Vercel a rota declara maxDuration 60 (plano Hobby), portanto ha folga.
   // Os 10,5 s antigos eram o teto do edge da Netlify e o cap de 5,5 s por
   // modelo cortava analises que demoram 6-12 s (comprovativos grandes ou
   // free tier congestionado) — diagnosticado em producao a 2026-12-13: a
   // chamada externa abortava sempre por timeout antes de o modelo responder.
   // Medicao real com um comprovativo PNG de 54 KB: 3,5 s de analise.
-  const deadline = Date.now() + Math.max(4_000, Math.min(30_000, Number(process.env.AI_BUDGET_MS) || 25_000))
+  // PDFs demoram mais que imagens (o free tier tokeniza o documento antes de
+  // gerar): comprovativo BAI de 24 KB abortou ao cap de 12 s em producao a
+  // 2026-12-14 — cap por modelo subiu para 20 s e budget para 30 s.
+  const deadline = Date.now() + Math.max(4_000, Math.min(30_000, Number(process.env.AI_BUDGET_MS) || 30_000))
   let lastError: Error = new Error('Resposta vazia da API de visao.')
   for (let mi = 0; mi < models.length; mi++) {
     const model = models[mi]
@@ -120,8 +123,9 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
     if (remaining < 1_800) break
     const modelsLeft = models.length - mi
     // Falhas rapidas (429/404) libertam tempo que se redistribui pelos
-    // seguintes: divide-se o que resta, com minimo de 2 s e teto de 12 s.
-    const perModel = Math.max(2_000, Math.min(12_000, Math.floor(remaining / modelsLeft)))
+    // seguintes: divide-se o que resta, com minimo de 2 s e teto de 20 s
+    // (PDFs no free tier do Gemini podem precisar de >12 s por chamada).
+    const perModel = Math.max(2_000, Math.min(20_000, Math.floor(remaining / modelsLeft)))
     const payload = JSON.stringify({
       model,
       messages: [
@@ -129,8 +133,6 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
           role: 'user',
           content: [
             { type: 'text', text: prompt },
-            // image_url leva imagem OU PDF: o layer OpenAI-compat do Gemini
-            // aceita data:application/pdf;base64 como documento inline.
             { type: 'image_url', image_url: { url: dataUrl } },
           ],
         },
