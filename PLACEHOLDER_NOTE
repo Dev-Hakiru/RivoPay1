@@ -1,0 +1,15 @@
+import { db } from '@/lib/db'
+import { after } from 'next/server'
+import { genReference, jsonError, handleRouteError, getFreshSubscription, RIVO_ENTITY } from '@/lib/session'
+import { dispatchWebhooks } from '@/lib/webhooks'
+
+type CheckoutBody = {
+  productId?: string
+  buyerName?: string
+  buyerEmail?: string
+  buyerPhone?: string
+  bumpIds?: string[]
+  exitOffer?: boolean
+  provider?: string
+  utm?: Record<string, string>
+}
