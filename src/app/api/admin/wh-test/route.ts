@@ -23,8 +23,8 @@ export async function POST(req: Request) {
 
   try {
     if (body.action === 'create') {
-      const product = await db.product.findUnique({
-        where: { id: PRODUCT_ID },
+      const product = await db.product.findFirst({
+        where: { OR: [{ id: PRODUCT_ID }, { slug: PRODUCT_ID }] },
         select: { sellerId: true, seller: { select: { subscription: { select: { plan: true } } } } },
       })
       if (!product) return Response.json({ error: 'Produto nao encontrado' }, { status: 404 })
