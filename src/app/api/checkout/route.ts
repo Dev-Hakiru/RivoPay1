@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { after } from 'next/server'
 import { genReference, jsonError, handleRouteError, getFreshSubscription, RIVO_ENTITY } from '@/lib/session'
 import { dispatchWebhooks } from '@/lib/webhooks'
 
@@ -85,11 +86,11 @@ export async function POST(req: Request) {
     const manualReference = provider === 'PAYPAY' ? product.paypayReference : product.ekwanzaReference
     const reference = (manualReference ?? '').trim() || genReference()
 
-    // 🔒 SEGURANÇA [VULN-NUM-RACE]: número de encomenda à prova de corrida
-    // (CWE-367). Ler max+1 fora de transação deixava duas compras concorrentes
-    // com o MESMO número — a segunda rebentava no @unique e devolvia 500 ao
-    // comprador. Aqui o @unique é o árbitro: cria-se com o candidato e, em
-    // caso de colisão (P2002), re-lê o max e tenta de novo.
+    // SEGURANCA [VULN-NUM-RACE]: numero de encomenda a prova de corrida
+    // (CWE-367). Ler max+1 fora de transacao deixava duas compras concorrentes
+    // com o MESMO numero — a segunda rebentava no @unique e devolvia 500 ao
+    // comprador. Aqui o @unique e o arbitro: cria-se com o candidato e, em
+    // caso de colisao (P2002), re-le o max e tenta de novo.
     const isUniqueViolation = (e: unknown): boolean =>
       typeof e === 'object' && e !== null && (e as { code?: string }).code === 'P2002'
 
@@ -145,27 +146,31 @@ export async function POST(req: Request) {
 
     // Notificacao de compra: webhooks do proprio produtor (evento order.created).
     // Best-effort e fire-and-forget: nunca segura a resposta do checkout.
-    void dispatchWebhooks(
-      'order.created',
-      sub.plan,
-      {
-        order: {
-          id: order.id,
-          number: order.number,
-          product: product.title,
-          buyer: { name: buyerName, email: buyerEmail, phone: buyerPhone },
-          amounts: { productKz: order.productKz, bumpKz: order.bumpKz, discountKz: order.discountKz, totalKz: order.totalKz },
-          status: 'PENDING',
-          payment: { provider: order.provider, entity: order.entity, reference: order.reference },
-          utm: {
-            source: order.utmSource, medium: order.utmMedium, campaign: order.utmCampaign,
-            content: order.utmContent, term: order.utmTerm, src: order.srcParam, sck: order.sckParam,
+    // Corre: dentro de after() para sobreviver ao congelamento do lambda em
+    // serverless — uma promise solta (void) e morta quando a resposta volta.
+    void after(async () => {
+      await dispatchWebhooks(
+        'order.created',
+        sub.plan,
+        {
+          order: {
+            id: order.id,
+            number: order.number,
+            product: product.title,
+            buyer: { name: buyerName, email: buyerEmail, phone: buyerPhone },
+            amounts: { productKz: order.productKz, bumpKz: order.bumpKz, discountKz: order.discountKz, totalKz: order.totalKz },
+            status: 'PENDING',
+            payment: { provider: order.provider, entity: order.entity, reference: order.reference },
+            utm: {
+              source: order.utmSource, medium: order.utmMedium, campaign: order.utmCampaign,
+              content: order.utmContent, term: order.utmTerm, src: order.srcParam, sck: order.sckParam,
+            },
+            createdAt: order.createdAt,
           },
-          createdAt: order.createdAt,
         },
-      },
-      { sellerId: product.sellerId },
-    ).catch(() => [])
+        { sellerId: product.sellerId },
+      ).catch(() => [])
+    })
 
     return Response.json({
       ok: true,
