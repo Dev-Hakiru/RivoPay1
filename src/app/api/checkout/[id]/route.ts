@@ -5,6 +5,17 @@ import { analyzeProofImage, computeProofHash } from '@/lib/ai'
 import { maybeAutoApprove } from '@/lib/autoapprove'
 import { logAgentAnalysis, logAgentError } from '@/lib/agentlog'
 
+const AI_ANALYSIS_PARSE_ERROR = null as unknown
+
+function parseAiAnalysis(raw: string | null): unknown {
+  if (!raw) return null
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return AI_ANALYSIS_PARSE_ERROR
+  }
+}
+
 // A analise IA corre em after() depois da resposta e pode levar ate ~25 s;
 // 60 s e o maximo do plano Hobby.
 export const maxDuration = 60
@@ -45,6 +56,13 @@ export async function GET(_req: Request, { params }: Ctx) {
         reviewedAt: order.reviewedAt,
         buyerName: order.buyerName,
         buyerEmail: order.buyerEmail,
+        // Diagnostico da analise IA (sem dados sensiveis: e a leitura que a IA
+        // fez do proprio comprovativo; acesso protegido pelo mesmo id nao-
+        // adivinhavel que protege o estado da encomenda). aiAnalysis e JSON
+        // string guardado; devolve-se em JSON quando parseavel.
+        aiVerdict: order.aiVerdict ?? null,
+        aiAnalyzedAt: order.aiAnalyzedAt ?? null,
+        aiAnalysis: parseAiAnalysis(order.aiAnalysis),
       },
       product: {
         title: order.product.title,
@@ -97,10 +115,10 @@ export async function PATCH(req: Request, { params }: Ctx) {
       },
     })
 
-    // AI proof analysis: automatic for image AND PDF proofs, never blocks the
-    // buyer response. Runs via after() so the platform keeps the invocation
-    // alive after the response is sent (a bare fire-and-forget promise is
-    // frozen on serverless). After storing the verdict, the order may be
+    // AI proof analysis: automatic for image AND PDF proofs, never blocks the buyer
+    // response. Runs via after() so the platform keeps the invocation alive
+    // after the response is sent (a bare fire-and-forget promise is frozen
+    // on serverless). After storing the verdict, the order may be
     // auto-released if the seller enabled it and every safety criterion
     // passes. The buyer status page also triggers POST /analyze as a
     // redundant path with its own cooldown.
