@@ -191,45 +191,73 @@ async function callNativePdfVision(
   return text
 }
 
+// Free tiers congestionam em picos: o Gemini responde 503 UNAVAILABLE
+// ("high demand, spikes are usually temporary") em 1-3 s, ou aceita o pedido
+// e pendura ate o cap. Como uma falha rapida liberta tempo, cada modelo e
+// tentado ATE 3 VEZES com pausa curta entre tentativas — tudo dentro do
+// mesmo budget de 30 s. Fatal (401/403) interrompe tudo; 404 (modelo
+// reformado) passa ao modelo seguinte; 429/5xx/timeout/pausa = repetir.
+const RETRY_PAUSE_MS = 2_500
+const MAX_ATTEMPTS_PER_MODEL = 3
+
+function isRetryableAiError(e: unknown): boolean {
+  const status = (e as { status?: number }).status
+  // Sem .status = timeout (AbortSignal) ou erro de rede: repetir.
+  if (status == null) return true
+  return status === 429 || status >= 500
+}
+
 async function callExternalVision(dataUrl: string, prompt: string, apiKey: string, isPdf: boolean): Promise<string> {
   // AI_MODEL aceita uma lista separada por virgulas: a analise tenta os
-  // modelos por ordem e usa o primeiro que responder. Os free tiers
-  // congestionam (429 upstream), reformam modelos (404) e as vezes aceitam
-  // o pedido e simplesmente nao respondem — por isso o tempo e DIVIDIDO
-  // entre os candidatos, impedindo que um modelo lento consuma o budget
-  // todo antes de os seguintes serem tentados.
+  // modelos por ordem e usa o primeiro que responder.
   const models = (process.env.AI_MODEL ?? 'gemini-3.8-flash')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
   // Budget: ~30 s total (configuravel via AI_BUDGET_MS, teto de 30 s). Na
   // Vercel a rota declara maxDuration 60 (plano Hobby), portanto ha folga.
-  // Cap de 20 s por modelo: o caminho nativo de PDF responde tipicamente
+  // Cap de 20 s por tentativa: o caminho nativo de PDF responde tipicamente
   // em poucos segundos; o cap existe para free tiers congestionados.
   const deadline = Date.now() + Math.max(4_000, Math.min(30_000, Number(process.env.AI_BUDGET_MS) || 30_000))
   let lastError: Error = new Error('Resposta vazia da API de visao.')
-  for (let mi = 0; mi < models.length; mi++) {
+  let fatal = false
+  const base = (process.env.AI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '')
+  const isGoogleAi = base.includes('generativelanguage.googleapis.com')
+  for (let mi = 0; mi < models.length && !fatal; mi++) {
     const model = models[mi]
-    const remaining = deadline - Date.now()
-    if (remaining < 1_800) break
-    const modelsLeft = models.length - mi
-    // Falhas rapidas (429/404) libertam tempo que se redistribui pelos
-    // seguintes: divide-se o que resta, com minimo de 2 s e teto de 20 s.
-    const perModel = Math.max(2_000, Math.min(20_000, Math.floor(remaining / modelsLeft)))
-    try {
-      // PDFs so no caminho nativo quando o endpoint e o Google AI Studio;
-      // providers alternativos (OpenRouter, etc.) continuam pela camada
-      // compat (image_url), como antes.
-      const base = (process.env.AI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '')
-      const isGoogleAi = base.includes('generativelanguage.googleapis.com')
-      return isPdf && isGoogleAi
-        ? await callNativePdfVision(dataUrl, prompt, apiKey, model, perModel)
-        : await callCompatVision(dataUrl, prompt, apiKey, model, perModel)
-    } catch (e) {
-      lastError = e instanceof Error ? e : new Error(String(e))
-      // 401/403 = problema de chave/permissoes: nenhum outro modelo resolve.
-      const status = (e as { status?: number }).status
-      if (status === 401 || status === 403) break
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt++) {
+      const remaining = deadline - Date.now()
+      if (remaining < 2_000) break
+      const modelsLeft = models.length - mi
+      const perModel = Math.max(2_000, Math.min(20_000, Math.floor(remaining / modelsLeft)))
+      // Primeira tentativa com varios segundos de folga: baixar o cap para
+      // garantir que uma tentativa pendurada nao esgota o budget sem deixar
+      // espaco para a segunda.
+      const cap = attempt === 1 && remaining > 27_000 ? Math.min(perModel, 12_000) : perModel
+      try {
+        // PDFs so no caminho nativo quando o endpoint e o Google AI Studio;
+        // providers alternativos (OpenRouter, etc.) continuam pela camada
+        // compat (image_url), como antes.
+        return isPdf && isGoogleAi
+          ? await callNativePdfVision(dataUrl, prompt, apiKey, model, cap)
+          : await callCompatVision(dataUrl, prompt, apiKey, model, cap)
+      } catch (e) {
+        lastError = e instanceof Error ? e : new Error(String(e))
+        const status = (e as { status?: number }).status
+        // 401/403 = problema de chave/permissoes: nenhum outro modelo resolve.
+        if (status === 401 || status === 403) {
+          fatal = true
+          break
+        }
+        // 404/400 = modelo/formato invalido: nao insistir neste modelo.
+        if (!isRetryableAiError(e)) break
+        // Pausa curta e repetir, se ainda houver budget para valer a pena.
+        if (attempt < MAX_ATTEMPTS_PER_MODEL && deadline - Date.now() > RETRY_PAUSE_MS + 2_500) {
+          await new Promise((r) => setTimeout(r, RETRY_PAUSE_MS))
+          continue
+        }
+        break
+      }
     }
   }
   throw lastError
