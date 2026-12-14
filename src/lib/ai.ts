@@ -93,40 +93,21 @@ function buildPrompt(ctx: ProofContext, isPdf: boolean): string {
   ].join('\n')
 }
 
-async function callExternalVision(dataUrl: string, prompt: string, apiKey: string): Promise<string> {
+async function callCompatVision(
+  dataUrl: string,
+  prompt: string,
+  apiKey: string,
+  model: string,
+  timeoutMs: number,
+): Promise<string> {
   const base = (process.env.AI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '')
-  // AI_MODEL aceita uma lista separada por virgulas: a analise tenta os
-  // modelos por ordem e usa o primeiro que responder. Os free tiers
-  // congestionam (429 upstream), reformam modelos (404) e as vezes aceitam
-  // o pedido e simplesmente nao respondem — por isso o tempo e DIVIDIDO
-  // entre os candidatos, impedindo que um modelo lento consuma o budget
-  // todo antes de os seguintes serem tentados.
-  const models = (process.env.AI_MODEL ?? 'gemini-3.8-flash')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)
-  // Budget: ~30 s total (configuravel via AI_BUDGET_MS, teto de 30 s). Na
-  // Vercel a rota declara maxDuration 60 (plano Hobby), portanto ha folga.
-  // Os 10,5 s antigos eram o teto do edge da Netlify e o cap de 5,5 s por
-  // modelo cortava analises que demoram 6-12 s (comprovativos grandes ou
-  // free tier congestionado) — diagnosticado em producao a 2026-12-13: a
-  // chamada externa abortava sempre por timeout antes de o modelo responder.
-  // Medicao real com um comprovativo PNG de 54 KB: 3,5 s de analise.
-  // PDFs demoram mais que imagens (o free tier tokeniza o documento antes de
-  // gerar): comprovativo BAI de 24 KB abortou ao cap de 12 s em producao a
-  // 2026-12-14 — cap por modelo subiu para 20 s e budget para 30 s.
-  const deadline = Date.now() + Math.max(4_000, Math.min(30_000, Number(process.env.AI_BUDGET_MS) || 30_000))
-  let lastError: Error = new Error('Resposta vazia da API de visao.')
-  for (let mi = 0; mi < models.length; mi++) {
-    const model = models[mi]
-    const remaining = deadline - Date.now()
-    if (remaining < 1_800) break
-    const modelsLeft = models.length - mi
-    // Falhas rapidas (429/404) libertam tempo que se redistribui pelos
-    // seguintes: divide-se o que resta, com minimo de 2 s e teto de 20 s
-    // (PDFs no free tier do Gemini podem precisar de >12 s por chamada).
-    const perModel = Math.max(2_000, Math.min(20_000, Math.floor(remaining / modelsLeft)))
-    const payload = JSON.stringify({
+  const res = await fetch(`${base}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
       model,
       messages: [
         {
@@ -139,34 +120,117 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
       ],
       temperature: 0.1,
       max_tokens: 900,
-    })
-    let fatal = false
-    try {
-      const res = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '')
+    const err = new Error(`API de visao respondeu ${res.status}: ${detail.slice(0, 240)}`) as Error & { status?: number }
+    err.status = res.status
+    throw err
+  }
+  const json = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> }
+  const content = json.choices?.[0]?.message?.content
+  if (!content || typeof content !== 'string') throw new Error('Resposta vazia da API de visao.')
+  return content
+}
+
+// PDFs seguem o caminho NATIVO do Gemini (generateContent + inline_data).
+// A camada OpenAI-compat (chat/completions com image_url) ACEITA o pedido
+// com um PDF mas fica pendurada sem responder — diagnosticado em producao
+// a 2026-12-14: comprovativo de 24 KB abortou sempre por timeout (cap de
+// 12 s e depois de 20 s), enquanto uma imagem PNG de 54 KB responde em
+// ~3,5 s pelo mesmo caminho. O endpoint nativo documenta PDFs via
+// inline_data (mime_type application/pdf) e responde em poucos segundos.
+async function callNativePdfVision(
+  dataUrl: string,
+  prompt: string,
+  apiKey: string,
+  model: string,
+  timeoutMs: number,
+): Promise<string> {
+  const base = 'https://generativelanguage.googleapis.com/v1beta'
+  const b64 = dataUrl.slice(dataUrl.indexOf(';base64,') + ';base64,'.length)
+  const res = await fetch(`${base}/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: 'application/pdf', data: b64 } },
+          ],
         },
-        body: payload,
-        signal: AbortSignal.timeout(perModel),
-      })
-      if (!res.ok) {
-        const detail = await res.text().catch(() => '')
-        lastError = new Error(`API de visao respondeu ${res.status}: ${detail.slice(0, 240)}`)
-        // 401/403 = problema de chave/permissoes: nenhum outro modelo resolve.
-        if (res.status === 401 || res.status === 403) fatal = true
-      } else {
-        const json = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> }
-        const content = json.choices?.[0]?.message?.content
-        if (!content || typeof content !== 'string') lastError = new Error('Resposta vazia da API de visao.')
-        else return content
-      }
+      ],
+      generationConfig: { temperature: 0.1, maxOutputTokens: 900 },
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '')
+    const err = new Error(`API de visao (PDF nativo) respondeu ${res.status}: ${detail.slice(0, 240)}`) as Error & { status?: number }
+    err.status = res.status
+    throw err
+  }
+  const json = (await res.json()) as {
+    candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string }> } }>
+    promptFeedback?: { blockReason?: string }
+  }
+  const text = (json.candidates?.[0]?.content?.parts ?? [])
+    .map((p) => p.text ?? '')
+    .join('')
+    .trim()
+  if (!text) {
+    const why = json.promptFeedback?.blockReason ?? json.candidates?.[0]?.finishReason ?? 'vazio'
+    throw new Error(`Resposta vazia da API de visao (motivo: ${why}).`)
+  }
+  return text
+}
+
+async function callExternalVision(dataUrl: string, prompt: string, apiKey: string, isPdf: boolean): Promise<string> {
+  // AI_MODEL aceita uma lista separada por virgulas: a analise tenta os
+  // modelos por ordem e usa o primeiro que responder. Os free tiers
+  // congestionam (429 upstream), reformam modelos (404) e as vezes aceitam
+  // o pedido e simplesmente nao respondem — por isso o tempo e DIVIDIDO
+  // entre os candidatos, impedindo que um modelo lento consuma o budget
+  // todo antes de os seguintes serem tentados.
+  const models = (process.env.AI_MODEL ?? 'gemini-3.8-flash')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  // Budget: ~30 s total (configuravel via AI_BUDGET_MS, teto de 30 s). Na
+  // Vercel a rota declara maxDuration 60 (plano Hobby), portanto ha folga.
+  // Cap de 20 s por modelo: o caminho nativo de PDF responde tipicamente
+  // em poucos segundos; o cap existe para free tiers congestionados.
+  const deadline = Date.now() + Math.max(4_000, Math.min(30_000, Number(process.env.AI_BUDGET_MS) || 30_000))
+  let lastError: Error = new Error('Resposta vazia da API de visao.')
+  for (let mi = 0; mi < models.length; mi++) {
+    const model = models[mi]
+    const remaining = deadline - Date.now()
+    if (remaining < 1_800) break
+    const modelsLeft = models.length - mi
+    // Falhas rapidas (429/404) libertam tempo que se redistribui pelos
+    // seguintes: divide-se o que resta, com minimo de 2 s e teto de 20 s.
+    const perModel = Math.max(2_000, Math.min(20_000, Math.floor(remaining / modelsLeft)))
+    try {
+      // PDFs so no caminho nativo quando o endpoint e o Google AI Studio;
+      // providers alternativos (OpenRouter, etc.) continuam pela camada
+      // compat (image_url), como antes.
+      const base = (process.env.AI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '')
+      const isGoogleAi = base.includes('generativelanguage.googleapis.com')
+      return isPdf && isGoogleAi
+        ? await callNativePdfVision(dataUrl, prompt, apiKey, model, perModel)
+        : await callCompatVision(dataUrl, prompt, apiKey, model, perModel)
     } catch (e) {
-      // Timeout/abort/rede: passa ao modelo seguinte.
       lastError = e instanceof Error ? e : new Error(String(e))
+      // 401/403 = problema de chave/permissoes: nenhum outro modelo resolve.
+      const status = (e as { status?: number }).status
+      if (status === 401 || status === 403) break
     }
-    if (fatal) break
   }
   throw lastError
 }
@@ -212,7 +276,7 @@ export async function analyzeProofImage(dataUrl: string, ctx: ProofContext): Pro
     throw new Error('Analise de PDF temporariamente indisponivel. Pede ao comprador para reenviar em JPG ou PNG.')
   }
   const content = apiKey
-    ? await callExternalVision(dataUrl, prompt, apiKey)
+    ? await callExternalVision(dataUrl, prompt, apiKey, isPdf)
     : await callSandboxVision(dataUrl, prompt)
   const raw = extractJson(content) as Record<string, unknown>
 
