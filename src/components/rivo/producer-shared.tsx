@@ -160,7 +160,7 @@ function ImageUploadField({
       <Label>{label}</Label>
       {value ? (
         <div className="rounded-lg border border-white/10 bg-black/40 p-2 relative group">
-          <img src={value} alt={label} className="h-28 w-full object-cover rounded-md" />
+          <img src={value} alt={label} className="h-28 w-full rounded-md bg-black/40 object-contain" />
           <div className="absolute top-3 right-3 flex gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
             <label className="bg-black/80 border border-white/20 text-zinc-200 text-xs px-2 py-1 rounded cursor-pointer hover:bg-black">
               Substituir
