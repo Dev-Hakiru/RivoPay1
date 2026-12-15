@@ -68,6 +68,13 @@ model Product {
   ekwanzaReference String? // producer-defined E-Kwanza reference (manual, per product)
   countdownEnabled Boolean     @default(true)
   countdownMinutes Int         @default(15)
+  countdownBgColor String? // cor de fundo da faixa do countdown acima do checkout (hex)
+  countdownTextColor String? // cor do texto da faixa do countdown (hex)
+  exitOfferEnabled Boolean     @default(false) // pop-up de desconto na saida — o automatico foi removido, agora e opcional
+  exitOfferTitle   String? // titulo do pop-up de desconto
+  exitOfferText    String? // mensagem do pop-up de desconto
+  socialProofEnabled Boolean   @default(false) // notificacoes de compra no canto inferior direito do checkout
+  socialProofNames String? // nomes das notificacoes separados por virgula (vazio = lista padrao)
   showBumps        Boolean     @default(true)
   badgeText        String? // trust badge text on checkout
   guaranteeText    String? // guarantee line on checkout

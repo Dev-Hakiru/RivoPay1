@@ -93,6 +93,12 @@ export async function POST(req: Request) {
     const countdownMinutesRaw = Math.round(Number(body.countdownMinutes) || 15)
     const countdownMinutes = Math.min(180, Math.max(3, countdownMinutesRaw || 15))
 
+    // Cores da faixa do countdown: apenas hex #rrggbb (qualquer outro valor e ignorado).
+    const hexColor = (v: unknown): string | null => {
+      const t = typeof v === 'string' ? v.trim().toLowerCase() : ''
+      return /^#[0-9a-f]{6}$/.test(t) ? t : null
+    }
+
     let slug: string | null = null
     for (let i = 0; i < 10; i++) {
       const candidate = genSlug()
@@ -124,6 +130,13 @@ export async function POST(req: Request) {
         ekwanzaReference,
         countdownEnabled: body.countdownEnabled === undefined ? true : Boolean(body.countdownEnabled),
         countdownMinutes,
+        countdownBgColor: hexColor(body.countdownBgColor),
+        countdownTextColor: hexColor(body.countdownTextColor),
+        exitOfferEnabled: Boolean(body.exitOfferEnabled),
+        exitOfferTitle: str(body.exitOfferTitle, 120) || null,
+        exitOfferText: str(body.exitOfferText, 200) || null,
+        socialProofEnabled: Boolean(body.socialProofEnabled),
+        socialProofNames: str(body.socialProofNames, 2000) || null,
         showBumps: body.showBumps === undefined ? true : Boolean(body.showBumps),
         badgeText: str(body.badgeText, 80) || null,
         guaranteeText: str(body.guaranteeText, 160) || null,

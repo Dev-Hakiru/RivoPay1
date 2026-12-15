@@ -66,6 +66,13 @@ export async function GET(_req: Request, { params }: Ctx) {
         checkoutSubtext: product.checkoutSubtext,
         countdownEnabled: product.countdownEnabled,
         countdownMinutes: product.countdownMinutes,
+        countdownBgColor: product.countdownBgColor,
+        countdownTextColor: product.countdownTextColor,
+        exitOfferEnabled: product.exitOfferEnabled,
+        exitOfferTitle: product.exitOfferTitle,
+        exitOfferText: product.exitOfferText,
+        socialProofEnabled: product.socialProofEnabled,
+        socialProofNames: product.socialProofNames,
         showBumps: product.showBumps,
         badgeText: product.badgeText,
         guaranteeText: product.guaranteeText,
@@ -147,6 +154,20 @@ export async function PATCH(req: Request, { params }: Ctx) {
       const m = Math.round(Number(body.countdownMinutes) || 15)
       data.countdownMinutes = Math.min(180, Math.max(3, m || 15))
     }
+    // Cores da faixa do countdown: apenas hex #rrggbb (valor invalido volta a null).
+    const hexColor = (v: unknown): string | null => {
+      const t = typeof v === 'string' ? v.trim().toLowerCase() : ''
+      return /^#[0-9a-f]{6}$/.test(t) ? t : null
+    }
+    if (body.countdownBgColor !== undefined) data.countdownBgColor = hexColor(body.countdownBgColor)
+    if (body.countdownTextColor !== undefined) data.countdownTextColor = hexColor(body.countdownTextColor)
+    // Pop-up de desconto na saida: opcional e desligado por defeito (o automatico foi removido).
+    if (body.exitOfferEnabled !== undefined) data.exitOfferEnabled = Boolean(body.exitOfferEnabled)
+    if (typeof body.exitOfferTitle === 'string') data.exitOfferTitle = body.exitOfferTitle.trim().slice(0, 120) || null
+    if (typeof body.exitOfferText === 'string') data.exitOfferText = body.exitOfferText.trim().slice(0, 200) || null
+    // Prova social: nomes separados por virgula (vazio = lista padrao).
+    if (body.socialProofEnabled !== undefined) data.socialProofEnabled = Boolean(body.socialProofEnabled)
+    if (typeof body.socialProofNames === 'string') data.socialProofNames = body.socialProofNames.trim().slice(0, 2000) || null
     if (body.showBumps !== undefined) data.showBumps = Boolean(body.showBumps)
     if (typeof body.badgeText === 'string') data.badgeText = body.badgeText.trim().slice(0, 80) || null
     if (typeof body.guaranteeText === 'string') data.guaranteeText = body.guaranteeText.trim().slice(0, 160) || null

@@ -36,6 +36,13 @@ export type Product = {
   checkoutSubtext?: string | null
   countdownEnabled?: boolean
   countdownMinutes?: number
+  countdownBgColor?: string | null
+  countdownTextColor?: string | null
+  exitOfferEnabled?: boolean
+  exitOfferTitle?: string | null
+  exitOfferText?: string | null
+  socialProofEnabled?: boolean
+  socialProofNames?: string | null
   showBumps?: boolean
   badgeText?: string | null
   guaranteeText?: string | null
@@ -292,6 +299,13 @@ export type CheckoutProduct = {
   checkoutSubtext?: string | null
   countdownEnabled?: boolean
   countdownMinutes?: number
+  countdownBgColor?: string | null
+  countdownTextColor?: string | null
+  exitOfferEnabled?: boolean
+  exitOfferTitle?: string | null
+  exitOfferText?: string | null
+  socialProofEnabled?: boolean
+  socialProofNames?: string | null
   showBumps?: boolean
   badgeText?: string | null
   guaranteeText?: string | null
