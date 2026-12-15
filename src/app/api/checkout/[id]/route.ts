@@ -32,7 +32,9 @@ export async function GET(_req: Request, { params }: Ctx) {
         product: {
           select: { title: true, coverUrl: true, fileUrl: true, fileName: true, deliveryLink: true, sellerId: true },
         },
-        seller: { select: { name: true } },
+        // Nota: o nome do vendedor NAO e incluido aqui — o estado da encomenda e
+        // uma pagina publica (protegida apenas pelo id nao-avinhavel) e o
+        // comprador nao deve ver dados pessoais do produtor.
       },
     })
     if (!order) return jsonError('Encomenda nao encontrada.', 404)
@@ -68,7 +70,6 @@ export async function GET(_req: Request, { params }: Ctx) {
         title: order.product.title,
         coverUrl: order.product.coverUrl,
       },
-      sellerName: order.seller.name,
     })
   } catch (err) {
     return handleRouteError(err)
