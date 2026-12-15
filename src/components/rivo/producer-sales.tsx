@@ -407,7 +407,9 @@ export function ProofsSection({ adminView = false }: { adminView?: boolean }) {
                   <div><p className="text-zinc-600 text-xs">Email / Telefone</p>{detail.buyerEmail} {detail.buyerPhone ? ` / ${detail.buyerPhone}` : ''}</div>
                   <div><p className="text-zinc-600 text-xs">Metodo</p>{providerLabel(detail.provider)}</div>
                   <div><p className="text-zinc-600 text-xs">Pagamento</p>Ent. {detail.entity} / Ref. {detail.reference}</div>
-                  {detail.sellerName && (
+                  {/* Nome do vendedor oculto no painel do produtor — so a
+                      administracao ve a que loja cada encomenda pertence. */}
+                  {adminView && detail.sellerName && (
                     <div className="col-span-2"><p className="text-zinc-600 text-xs">Vendedor</p>{detail.sellerName}{detail.sellerEmail ? ` (${detail.sellerEmail})` : ''}</div>
                   )}
                 </div>
