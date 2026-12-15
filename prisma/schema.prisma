@@ -84,6 +84,7 @@ model OrderBump {
   product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
   title       String
   description String?
+  imageUrl    String? // imagem da oferta mostrada no cartao do bump no checkout
   priceKz     Int      @default(0)
   active      Boolean  @default(true)
   createdAt   DateTime @default(now())
