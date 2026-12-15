@@ -73,7 +73,7 @@ export async function GET(_req: Request, { params }: Ctx) {
         ekwanzaReference: product.ekwanzaReference,
         sellerName: product.seller.name,
       },
-      bumps: product.bumps.map((b) => ({ id: b.id, title: b.title, description: b.description, priceKz: b.priceKz })),
+      bumps: product.bumps.map((b) => ({ id: b.id, title: b.title, description: b.description, priceKz: b.priceKz, imageUrl: b.imageUrl })),
       pixelId: pixel?.pixelId ?? null,
       utmifyActive: Boolean(utmify?.accessToken),
       methods,
