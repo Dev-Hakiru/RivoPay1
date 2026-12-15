@@ -937,7 +937,6 @@ type OrderStatus = {
     buyerName: string
   }
   product: { title: string; coverUrl: string | null }
-  sellerName: string
 }
 
 type DeliveryData = {
@@ -1078,7 +1077,9 @@ export function OrderStatusView({ orderId, onHome }: { orderId: string; onHome: 
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-bold font-manrope">{status.product.title}</p>
                     <p className="mt-1 text-sm text-slate-500">
-                      por {status.sellerName} &middot; {fmtDateTime(status.order.createdAt)}
+                      {/* Nome do vendedor oculto por pedido — o comprador nunca
+                          ve dados pessoais do produtor nesta pagina. */}
+                      {fmtDateTime(status.order.createdAt)}
                     </p>
                   </div>
                   <p className="shrink-0 text-xl font-bold text-[#ef233c]">{kz(status.order.totalKz)}</p>
