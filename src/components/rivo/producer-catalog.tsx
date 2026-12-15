@@ -37,6 +37,13 @@ const emptyProductForm = {
   ekwanzaReference: '',
   countdownEnabled: true,
   countdownMinutes: '15',
+  countdownBgColor: '#ef233c',
+  countdownTextColor: '#ffffff',
+  exitOfferEnabled: false,
+  exitOfferTitle: '',
+  exitOfferText: '',
+  socialProofEnabled: false,
+  socialProofNames: '',
   showBumps: true,
   badgeText: '',
   guaranteeText: '',
@@ -99,6 +106,13 @@ export function ProductsSection({ adminView = false }: { adminView?: boolean }) 
       ekwanzaReference: p.ekwanzaReference ?? '',
       countdownEnabled: p.countdownEnabled ?? true,
       countdownMinutes: String(p.countdownMinutes ?? 15),
+      countdownBgColor: p.countdownBgColor ?? '#ef233c',
+      countdownTextColor: p.countdownTextColor ?? '#ffffff',
+      exitOfferEnabled: p.exitOfferEnabled ?? false,
+      exitOfferTitle: p.exitOfferTitle ?? '',
+      exitOfferText: p.exitOfferText ?? '',
+      socialProofEnabled: p.socialProofEnabled ?? false,
+      socialProofNames: p.socialProofNames ?? '',
       showBumps: p.showBumps ?? true,
       badgeText: p.badgeText ?? '',
       guaranteeText: p.guaranteeText ?? '',
@@ -147,6 +161,13 @@ export function ProductsSection({ adminView = false }: { adminView?: boolean }) 
         ekwanzaReference: form.ekwanzaReference,
         countdownEnabled: form.countdownEnabled,
         countdownMinutes: Number(form.countdownMinutes) || 15,
+        countdownBgColor: form.countdownBgColor,
+        countdownTextColor: form.countdownTextColor,
+        exitOfferEnabled: form.exitOfferEnabled,
+        exitOfferTitle: form.exitOfferTitle,
+        exitOfferText: form.exitOfferText,
+        socialProofEnabled: form.socialProofEnabled,
+        socialProofNames: form.socialProofNames,
         showBumps: form.showBumps,
         badgeText: form.badgeText,
         guaranteeText: form.guaranteeText,
@@ -487,15 +508,97 @@ export function ProductsSection({ adminView = false }: { adminView?: boolean }) 
                   <div className="flex items-center justify-between">
                     <div>
                       <Label>Countdown no checkout</Label>
-                      <p className="text-[11px] text-zinc-600">Barra de tempo para criar urgencia na pagina de pagamento.</p>
+                      <p className="text-[11px] text-zinc-600">Aparece como faixa acima do checkout, fixa no topo, para criar urgencia.</p>
                     </div>
                     <Switch checked={form.countdownEnabled} onCheckedChange={(v) => setForm({ ...form, countdownEnabled: v })} />
                   </div>
                   {form.countdownEnabled && (
-                    <div className="flex items-center gap-3">
-                      <Label className="shrink-0">Duracao (minutos)</Label>
-                      <Input type="number" className="bg-white/5 border-white/10 w-28" value={form.countdownMinutes} onChange={(e) => setForm({ ...form, countdownMinutes: e.target.value })} />
-                      <span className="text-[11px] text-zinc-600">3 a 180 minutos</span>
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="space-y-1.5">
+                          <Label>Duração (minutos)</Label>
+                          <Input type="number" className="bg-white/5 border-white/10" value={form.countdownMinutes} onChange={(e) => setForm({ ...form, countdownMinutes: e.target.value })} />
+                          <p className="text-[11px] text-zinc-600">3 a 180 minutos</p>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label>Cor de fundo da faixa</Label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="color"
+                              aria-label="Cor de fundo da faixa do countdown"
+                              className="h-10 w-14 cursor-pointer rounded-md border border-white/10 bg-transparent p-1"
+                              value={form.countdownBgColor}
+                              onChange={(e) => setForm({ ...form, countdownBgColor: e.target.value })}
+                            />
+                            <span className="font-mono text-xs uppercase text-zinc-400">{form.countdownBgColor}</span>
+                          </div>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label>Cor do texto da faixa</Label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="color"
+                              aria-label="Cor do texto da faixa do countdown"
+                              className="h-10 w-14 cursor-pointer rounded-md border border-white/10 bg-transparent p-1"
+                              value={form.countdownTextColor}
+                              onChange={(e) => setForm({ ...form, countdownTextColor: e.target.value })}
+                            />
+                            <span className="font-mono text-xs uppercase text-zinc-400">{form.countdownTextColor}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div>
+                        <p className="mb-1.5 text-[11px] text-zinc-600">Pré-visualização da faixa:</p>
+                        <div className="rounded-md py-2.5 text-center text-sm font-semibold" style={{ backgroundColor: form.countdownBgColor, color: form.countdownTextColor }}>
+                          A oferta expira em 14:59
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4 sm:col-span-2 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <Label>Pop-up de desconto ao sair</Label>
+                      <p className="text-[11px] text-zinc-600 mt-0.5">
+                        O pop-up automático de 50% foi removido. Liga apenas se quiseres mostrá-lo de novo quando o comprador tenta sair (desconto validado pelo servidor).
+                      </p>
+                    </div>
+                    <Switch checked={form.exitOfferEnabled} onCheckedChange={(v) => setForm({ ...form, exitOfferEnabled: v })} />
+                  </div>
+                  {form.exitOfferEnabled && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <Label>Título do pop-up (opcional)</Label>
+                        <Input className="bg-white/5 border-white/10" value={form.exitOfferTitle} onChange={(e) => setForm({ ...form, exitOfferTitle: e.target.value })} placeholder="Espera! Temos uma oferta para ti." />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Mensagem do pop-up (opcional)</Label>
+                        <Input className="bg-white/5 border-white/10" value={form.exitOfferText} onChange={(e) => setForm({ ...form, exitOfferText: e.target.value })} placeholder="Antes de sair, aproveita 50% de desconto nesta compra." />
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4 sm:col-span-2 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <Label>Notificações de compra (prova social)</Label>
+                      <p className="text-[11px] text-zinc-600 mt-0.5">
+                        Balões no canto inferior direito do checkout: “Alguém acabou de comprar” a cada 10 segundos.
+                      </p>
+                    </div>
+                    <Switch checked={form.socialProofEnabled} onCheckedChange={(v) => setForm({ ...form, socialProofEnabled: v })} />
+                  </div>
+                  {form.socialProofEnabled && (
+                    <div className="space-y-1.5">
+                      <Label>Nomes das notificações (separados por vírgula, opcional)</Label>
+                      <Textarea
+                        className="min-h-[70px] bg-white/5 border-white/10"
+                        value={form.socialProofNames}
+                        onChange={(e) => setForm({ ...form, socialProofNames: e.target.value })}
+                        placeholder="Ana Paula, Marcos Silva, Juliana Costa, Roberto M., Fernanda Souza…"
+                      />
+                      <p className="text-[11px] text-zinc-600">Vazio = lista padrão de 12 nomes. Máximo de 11 notificações por visita; cada balão desaparece após 5 segundos.</p>
                     </div>
                   )}
                 </div>
@@ -524,7 +627,7 @@ export function ProductsSection({ adminView = false }: { adminView?: boolean }) 
                   <p><span className="text-zinc-500 text-xs block">Preco</span>{kz(Number(form.priceKz) || 0)}{form.promoPriceKz ? <span className="text-zinc-600 line-through ml-2">{kz(Number(form.promoPriceKz))}</span> : null}</p>
                   <p><span className="text-zinc-500 text-xs block">Imagens</span>{form.coverUrl ? 'capa ok' : 'sem capa'} &middot; {form.bannerUrl ? 'banner ok' : 'sem banner'}</p>
                   <p><span className="text-zinc-500 text-xs block">Entrega</span>{form.fileUrl ? (form.fileName ?? 'ficheiro') : form.deliveryLink ? 'link externo' : 'nenhuma definida'}</p>
-                  <p><span className="text-zinc-500 text-xs block">Checkout</span>{form.checkoutHeadline ? 'headline propria' : 'headline padrao'} &middot; countdown {form.countdownEnabled ? `${form.countdownMinutes} min` : 'desligado'} &middot; bumps {form.showBumps ? 'visiveis' : 'escondidos'}</p>
+                  <p><span className="text-zinc-500 text-xs block">Checkout</span>{form.checkoutHeadline ? 'headline propria' : 'headline padrao'} &middot; countdown {form.countdownEnabled ? `${form.countdownMinutes} min` : 'desligado'} &middot; pop-up saida {form.exitOfferEnabled ? 'on' : 'off'} &middot; prova social {form.socialProofEnabled ? 'on' : 'off'} &middot; bumps {form.showBumps ? 'visiveis' : 'escondidos'}</p>
                   <p><span className="text-zinc-500 text-xs block">Pagamento</span>PayPay 10116{form.paypayReference ? ` · ref ${form.paypayReference}` : ' · ref auto'} / E-Kwanza 525{form.ekwanzaReference ? ` · ref ${form.ekwanzaReference}` : ' · ref auto'}</p>
                   <p><span className="text-zinc-500 text-xs block">Estado</span>{form.active ? 'activo no catalogo' : 'inactivo'}</p>
                 </div>
