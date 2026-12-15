@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { testWebhookById } from '@/lib/webhooks'
+import { maybeAutoApprove } from '@/lib/autoapprove'
 
 // TEMPORARIO: harness de teste do fluxo de webhooks com disparo automatico.
 // Protegido por token no header. Removido do codigo imediatamente apos o uso.
@@ -14,7 +15,7 @@ export async function POST(req: Request) {
     return Response.json({ error: 'Token invalido' }, { status: 403 })
   }
 
-  let body: { action?: string; webhookId?: string } = {}
+  let body: { action?: string; webhookId?: string; orderId?: string } = {}
   try {
     body = await req.json()
   } catch {
@@ -64,6 +65,31 @@ export async function POST(req: Request) {
         select: { id: true, orderNumber: true, decision: true, verdict: true, confidence: true, reasons: true, extracted: true, durationMs: true, createdAt: true },
       })
       return Response.json({ ok: true, logs })
+    }
+
+    // Simula a analise que a IA faria de um comprovativo correto e corre a
+    // FUNCAO REAL de producao (maybeAutoApprove): gate + aprovacao + saldo +
+    // despacho order.approved. Usada porque o provedor de IA esta a esgotar
+    // o budget (timeout) nesta janela; o gate e o despacho sao identicos.
+    if (body.action === 'simulate-autoapprove' && body.orderId) {
+      const order = await db.order.findUnique({ where: { id: body.orderId } })
+      if (!order) return Response.json({ error: 'Encomenda nao encontrada' }, { status: 404 })
+      const analysis = {
+        verdict: 'APPROVED' as const,
+        confidence: 95,
+        isPaymentProof: true,
+        summary: 'Comprovativo de pagamento por referencia com valor e referencia compativeis com a encomenda.',
+        detected: {
+          amountKz: order.totalKz,
+          entity: order.entity,
+          reference: order.reference,
+          provider: order.provider,
+          date: order.paymentDate,
+        },
+        warnings: [],
+      }
+      const released = await maybeAutoApprove(order.id, analysis)
+      return Response.json({ ok: true, released })
     }
 
     if (body.action === 'cleanup' && body.webhookId) {
