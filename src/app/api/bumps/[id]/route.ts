@@ -20,6 +20,17 @@ export async function PATCH(req: Request, { params }: Ctx) {
       data.priceKz = p
     }
     if (body.active !== undefined) data.active = Boolean(body.active)
+    if (typeof body.imageUrl === 'string' || body.imageUrl === null) {
+      const v = body.imageUrl
+      data.imageUrl =
+        typeof v === 'string' && v
+          ? v.startsWith('/api/files/')
+            ? v.slice(0, 300)
+            : v.startsWith('data:')
+              ? v.slice(0, 7_000_000)
+              : null
+          : null
+    }
 
     const updated = await db.orderBump.update({ where: { id }, data })
     return Response.json({ ok: true, bump: updated })
