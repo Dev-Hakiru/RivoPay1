@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Check, Eye, Link2, Loader2, Package, Pencil, Plus, Trash2, UploadCloud } from 'lucide-react'
+import { Check, Eye, Image as ImageIcon, Link2, Loader2, Package, Pencil, Plus, Trash2, UploadCloud } from 'lucide-react'
 import { apiGet, apiSend, uploadFileChunked, type Bump, type Product } from '@/components/rivo/api'
 import { CATEGORY_OPTIONS, PRODUCT_TYPE_OPTIONS, kz } from '@/lib/rivo'
 import { Button } from '@/components/ui/button'
@@ -599,7 +599,7 @@ export function BumpsSection({ adminView = false }: { adminView?: boolean }) {
   const [productId, setProductId] = useState('')
   const [bumps, setBumps] = useState<Bump[]>([])
   const [dialogOpen, setDialogOpen] = useState(false)
-  const [form, setForm] = useState({ id: '', title: '', description: '', priceKz: '' })
+  const [form, setForm] = useState({ id: '', title: '', description: '', priceKz: '', imageUrl: null as string | null })
 
   useEffect(() => {
     apiGet<{ products: Product[] }>(adminView ? '/api/products?scope=all' : '/api/products')
@@ -628,10 +628,17 @@ export function BumpsSection({ adminView = false }: { adminView?: boolean }) {
         productId,
         title: form.title,
         description: form.description,
+        imageUrl: form.imageUrl,
         priceKz: Number(form.priceKz),
         active: true,
       }
-      if (form.id) await apiSend(`/api/bumps/${form.id}`, 'PATCH', { title: payload.title, description: payload.description, priceKz: payload.priceKz })
+      if (form.id)
+        await apiSend(`/api/bumps/${form.id}`, 'PATCH', {
+          title: payload.title,
+          description: payload.description,
+          imageUrl: payload.imageUrl,
+          priceKz: payload.priceKz,
+        })
       else await apiSend('/api/bumps', 'POST', payload)
       toast({ title: form.id ? 'Order bump actualizado' : 'Order bump criado' })
       setDialogOpen(false)
@@ -662,7 +669,7 @@ export function BumpsSection({ adminView = false }: { adminView?: boolean }) {
           className="bg-[#ef233c] hover:bg-red-700 text-white"
           disabled={!productId}
           onClick={() => {
-            setForm({ id: '', title: '', description: '', priceKz: '' })
+            setForm({ id: '', title: '', description: '', priceKz: '', imageUrl: null })
             setDialogOpen(true)
           }}
         >
@@ -694,13 +701,20 @@ export function BumpsSection({ adminView = false }: { adminView?: boolean }) {
             <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-[30rem] overflow-y-auto thin-scroll">
               {bumps.map((b) => (
                 <div key={b.id} className="flex items-center gap-3 p-4 border-b border-white/5 last:border-0">
+                  {b.imageUrl ? (
+                    <img src={b.imageUrl} alt={`Imagem de ${b.title}`} className="size-11 shrink-0 rounded-lg border border-white/10 object-cover" />
+                  ) : (
+                    <div className="grid size-11 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/5">
+                      <ImageIcon className="w-4 h-4 text-zinc-600" />
+                    </div>
+                  )}
                   <div className="flex-1 min-w-0">
                     <p className="text-sm text-white font-medium truncate">{b.title}</p>
                     {b.description && <p className="text-xs text-zinc-500 truncate">{b.description}</p>}
                   </div>
                   <span className="text-sm font-semibold text-[#ef233c] font-manrope whitespace-nowrap">{kz(b.priceKz)}</span>
                   <Switch checked={b.active} onCheckedChange={() => void toggle(b)} aria-label="Activar bump" />
-                  <Button variant="ghost" size="icon" className="text-zinc-400 hover:text-white" onClick={() => { setForm({ id: b.id, title: b.title, description: b.description ?? '', priceKz: String(b.priceKz) }); setDialogOpen(true) }} aria-label="Editar bump">
+                  <Button variant="ghost" size="icon" className="text-zinc-400 hover:text-white" onClick={() => { setForm({ id: b.id, title: b.title, description: b.description ?? '', priceKz: String(b.priceKz), imageUrl: b.imageUrl ?? null }); setDialogOpen(true) }} aria-label="Editar bump">
                     <Pencil className="w-4 h-4" />
                   </Button>
                   <Button variant="ghost" size="icon" className="text-zinc-500 hover:text-red-400" onClick={() => void remove(b)} aria-label="Remover bump">
@@ -727,6 +741,13 @@ export function BumpsSection({ adminView = false }: { adminView?: boolean }) {
               <Label>Descricao</Label>
               <Textarea className="bg-white/5 border-white/10 min-h-16" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
             </div>
+            <ImageUploadField
+              label="Imagem do bump (opcional)"
+              value={form.imageUrl}
+              onChange={(url) => setForm((f) => ({ ...f, imageUrl: url }))}
+              hint="Aparece no checkout ao lado da oferta — JPG/PNG/WEBP ate 5 MB"
+              maxMb={5}
+            />
             <div className="space-y-1.5">
               <Label>Preco (Kz) *</Label>
               <Input type="number" className="bg-white/5 border-white/10" value={form.priceKz} onChange={(e) => setForm({ ...form, priceKz: e.target.value })} placeholder="2500" />
