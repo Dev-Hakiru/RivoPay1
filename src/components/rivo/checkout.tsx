@@ -12,6 +12,7 @@
 // saída (opcional — o automático foi removido) e notificações de prova social.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
   Check,
@@ -179,6 +180,9 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
   // Faixa de countdown: prazo fixado uma vez por visita + relógio de 1s.
   const [offerDeadline, setOfferDeadline] = useState<number | null>(null)
   const [stripNow, setStripNow] = useState(Date.now())
+  // Nota: a faixa via createPortal só chega a renderizar depois de um efeito
+  // definir offerDeadline no cliente — portanto document.body existe sempre
+  // que o portal é avaliado (nunca corre durante SSR).
   // Prova social: balões activos (cada um é removido após 5 segundos).
   const [socialToasts, setSocialToasts] = useState<SocialToast[]>([])
   const socialSeqRef = useRef(0)
@@ -321,7 +325,7 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
   const bumpKz = bumps.filter((b) => selectedBumps.has(b.id)).reduce((acc, b) => acc + b.priceKz, 0)
   const totalKz = productKz + bumpKz
   const phoneDigits = buyer.phone.replace(/\D/g, '')
-  const canPay = buyer.name.trim().length >= 2 && /^[^\s@]+[^\s@]+\.[^\s@]+$/.test(buyer.email) && phoneDigits.length >= 9
+  const canPay = buyer.name.trim().length >= 2 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer.email) && phoneDigits.length >= 9
 
   // O comprador não escolhe o provedor: o servidor decide entre os métodos que
   // o produtor deixou activos (aba Integrações) e as referências do produto.
@@ -470,21 +474,34 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
 
   return (
     <main className="min-h-screen bg-slate-50 px-3 py-5 text-slate-900 [color-scheme:light] sm:py-10">
-      {/* Faixa de countdown FIXA no topo do ecrã: position:fixed tira-a do fluxo
-          e cola-a ao topo da viewport (inset-x-0 top-0), sempre visível ao rolar.
-          O espaçador logo abaixo reserva a mesma altura (py-2.5 + linha de texto
-          = 40px) para o conteúdo não ficar escondido por baixo da faixa. */}
-      {stripActive && stripMsLeft !== null && (
-        <div
-          className="fixed inset-x-0 top-0 z-[60] py-2.5 text-center text-sm font-semibold shadow-sm"
-          style={{ backgroundColor: stripBg, color: stripFg }}
-          role="timer"
-          aria-live="polite"
-        >
-          <Clock className="mr-1 inline size-4 align-[-2px]" /> A oferta expira em{' '}
-          <span className="font-mono font-black tabular-nums">{fmtStripCountdown(stripMsLeft)}</span>
-        </div>
-      )}
+      {/* Faixa de countdown COLADA ao topo do ecrã, sempre visível ao rolar.
+          É renderizada via portal directamente em document.body: assim o
+          position:fixed é sempre relativo à viewport real, imune a transform /
+          filter / will-change de qualquer ancestral (que transformariam o fixed
+          em absoluto e fariam a faixa descer junto com a página). translateZ(0)
+          dá-lhe camada própria de composição no browser (evita o atraso de
+          repaint do fixed em iOS durante o scroll — nalguns telemóveis a faixa
+          parecia "rolar" uns milissegundos atrás do conteúdo). O espaçador
+          abaixo reserva a mesma altura (40px) para o conteúdo não ficar
+          escondido por baixo da faixa. */}
+      {stripActive && stripMsLeft !== null
+        && createPortal(
+          <div
+            className="fixed inset-x-0 top-0 z-[60] py-2.5 text-center text-sm font-semibold shadow-sm"
+            style={{
+              backgroundColor: stripBg,
+              color: stripFg,
+              transform: 'translateZ(0)',
+              willChange: 'transform',
+            }}
+            role="timer"
+            aria-live="polite"
+          >
+            <Clock className="mr-1 inline size-4 align-[-2px]" /> A oferta expira em{' '}
+            <span className="font-mono font-black tabular-nums">{fmtStripCountdown(stripMsLeft)}</span>
+          </div>,
+          document.body,
+        )}
       {stripActive && stripMsLeft !== null && <div aria-hidden className="h-10" />}
       <div className="mx-auto max-w-xl">
         <div id="rivo-checkout-card" className="scroll-mt-16 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">

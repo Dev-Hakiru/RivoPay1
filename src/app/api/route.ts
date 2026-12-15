@@ -1,9 +1,9 @@
-import { NextResponse } from "next/server";
+'use client'
 
 // Public build marker: used to confirm that a deploy reached production.
 export async function GET() {
   return NextResponse.json({
     message: "RivoPay API",
-    build: "producer-agent-16",
+    build: "producer-agent-17",
   });
 }
