@@ -57,6 +57,15 @@ export async function POST(req: Request) {
       return Response.json({ ok: true, deliveries })
     }
 
+    if (body.action === 'agentlogs') {
+      const logs = await db.agentLog.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        select: { id: true, orderNumber: true, decision: true, verdict: true, confidence: true, reasons: true, extracted: true, durationMs: true, createdAt: true },
+      })
+      return Response.json({ ok: true, logs })
+    }
+
     if (body.action === 'cleanup' && body.webhookId) {
       const result = await db.$transaction(async (tx) => {
         const deliveries = await tx.webhookDelivery.deleteMany({ where: { webhookId: body.webhookId } })
