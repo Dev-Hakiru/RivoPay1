@@ -3,18 +3,20 @@
 // Checkout público do RivoPay: cartão único max-w-xl sobre fundo claro (slate-50),
 // faixa escura "Pagamento por referência", "Seus Dados" com telefone +244 fixo,
 // order bumps tracejados, botão único grande "Pagamento por Referência", painel
-// Entidade/Referência, "Como pagar" numerado, zona de envio do comprovativo (verde)
-// com data do pagamento e oferta de saída (50% OFF). Identidade RivoPay: vermelho
-// #ef233c + font-manrope. Sem seletor de provedor (o comprador não escolhe); a
-// entidade (PayPay 10116 / E-Kwanza 525) vem da configuração do produto e a
-// referência manual é aplicada sem titular. Countdown de reserva (countdownMinutes)
-// limita o tempo de validade da referência gerada.
+// Entidade/Referência, "Como pagar" numerado e zona de envio do comprovativo (verde)
+// com data do pagamento. Identidade RivoPay: vermelho #ef233c + font-manrope.
+// Sem seletor de provedor (o comprador não escolhe); a entidade (PayPay 10116 /
+// E-Kwanza 525) vem da configuração do produto e a referência manual é aplicada
+// sem titular. Extras configuráveis pelo produtor na aba de checkout: faixa de
+// countdown acima do checkout (cores personalizáveis), pop-up de desconto na
+// saída (opcional — o automático foi removido) e notificações de prova social.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  Clock,
   Download,
   ExternalLink,
   Lock,
@@ -22,6 +24,7 @@ import {
   Package,
   Smartphone,
   UploadCloud,
+  Users,
   XCircle,
 } from 'lucide-react'
 import {
@@ -114,6 +117,44 @@ function fmtCountdown(msLeft: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+// Contagem da faixa acima do checkout: MM:SS ou HH:MM:SS quando >= 1 hora.
+function fmtStripCountdown(msLeft: number): string {
+  const total = Math.max(0, Math.floor(msLeft / 1000))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const two = (n: number) => String(n).padStart(2, '0')
+  return h > 0 ? `${two(h)}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`
+}
+
+// Cor segura para style inline: apenas hex #rrggbb; qualquer outro valor cai no fallback.
+function safeHex(value: string | null | undefined, fallback: string): string {
+  const t = (value ?? '').trim()
+  return /^#[0-9a-fA-F]{6}$/.test(t) ? t : fallback
+}
+
+// ===== Prova social =====
+// Lista padrão de nomes (usada quando o produtor não define a sua) e os balões
+// mostrados no canto inferior direito do checkout: "X acabou de comprar" a cada
+// 10 segundos (máx. 11) e, nos índices 1/8/10, o contador de compradores dos
+// últimos 30 minutos — fiel ao script toastr de referência.
+const DEFAULT_SOCIAL_NAMES = [
+  'Ana Paula',
+  'Marcos Silva',
+  'Juliana Costa',
+  'Roberto M.',
+  'Fernanda Souza',
+  'Carlos Eduardo',
+  'Patricia R.',
+  'Lucas Oliveira',
+  'Camila Dias',
+  'Rafael Santos',
+  'Beatriz Lima',
+  'Thiago Alves',
+]
+
+type SocialToast = { id: number; kind: 'purchase' | 'count'; name?: string; count?: number }
+
 export function CheckoutView({ productId, onHome }: { productId: string; onHome: () => void }) {
   const { toast } = useToast()
 
@@ -135,6 +176,12 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
   const [sendingProof, setSendingProof] = useState(false)
   const [paymentDate, setPaymentDate] = useState('')
   const [nowMs, setNowMs] = useState(Date.now())
+  // Faixa de countdown: prazo fixado uma vez por visita + relógio de 1s.
+  const [offerDeadline, setOfferDeadline] = useState<number | null>(null)
+  const [stripNow, setStripNow] = useState(Date.now())
+  // Prova social: balões activos (cada um é removido após 5 segundos).
+  const [socialToasts, setSocialToasts] = useState<SocialToast[]>([])
+  const socialSeqRef = useRef(0)
   const utmRef = useRef<Record<string, string>>({})
 
   useEffect(() => {
@@ -171,11 +218,14 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
     }
   }, [productId])
 
+  // Pop-up de desconto na saída (agora opcional): o popup automático de 50%
+  // foi removido — só existe se o produtor activou "Pop-up de desconto ao
+  // sair" na configuração do checkout (exitOfferEnabled).
   // Exit-intent: cursor sai pelo topo OU tecla "voltar"
   // antes de existir encomenda. Um estado guard no historico segura a saida
   // para conseguir mostrar a oferta de 50%; "Nao, obrigado" consome o guard.
   useEffect(() => {
-    if (!product || order || exitShown || exitClosed) return
+    if (!product?.exitOfferEnabled || order || exitShown || exitClosed) return
     let fired = false
     const fire = () => {
       if (fired) return
@@ -209,6 +259,58 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
     const t = setInterval(() => setNowMs(Date.now()), 1000)
     return () => clearInterval(t)
   }, [order?.id])
+
+  // ===== Faixa de countdown acima do checkout =====
+  // O prazo por visita é fixado uma única vez quando o produto carrega (usa
+  // countdownMinutes). A faixa desaparece quando a encomenda é criada — a
+  // etapa 2 tem o countdown de reserva da referência dentro do cartão.
+  const stripActive = offerDeadline !== null && !order
+  const stripMsLeft = offerDeadline !== null ? offerDeadline - stripNow : null
+
+  useEffect(() => {
+    if (!product || offerDeadline !== null) return
+    if (!product.countdownEnabled || (product.countdownMinutes ?? 0) <= 0) return
+    setOfferDeadline(Date.now() + (product.countdownMinutes as number) * 60_000)
+  }, [product, offerDeadline])
+
+  // Relógio da faixa (taca a cada segundo enquanto a faixa está visível).
+  useEffect(() => {
+    if (!stripActive) return
+    setStripNow(Date.now())
+    const t = setInterval(() => setStripNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [stripActive])
+
+  // ===== Prova social: notificações de compra (estilo toastr) =====
+  // Um comprador aleatório "acabou de comprar" a cada 10 segundos (máx. 11
+  // notificações por visita) e, nos índices 1/8/10, um balão extra com o total
+  // de compradores dos últimos 30 minutos. Cada balão some após 5s e tudo
+  // para quando a encomenda é criada.
+  useEffect(() => {
+    if (!product?.socialProofEnabled || order) return
+    const custom = (product.socialProofNames ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const names = (custom.length > 0 ? custom : DEFAULT_SOCIAL_NAMES).slice(0, 12)
+    const shuffled = [...names].sort(() => Math.random() - 0.5)
+    const total = shuffled.length
+    const push = (toast: Omit<SocialToast, 'id'>) => {
+      const id = ++socialSeqRef.current
+      setSocialToasts((prev) => [...prev.slice(-2), { ...toast, id }])
+      window.setTimeout(() => {
+        setSocialToasts((prev) => prev.filter((x) => x.id !== id))
+      }, 5000)
+    }
+    let i = 0
+    const timer = setInterval(() => {
+      if (i >= 11) return // número máximo de notificações, como no script original
+      if (i === 1 || i === 8 || i === 10) push({ kind: 'count', count: total + i * 3 })
+      push({ kind: 'purchase', name: shuffled[i] ?? 'Cliente' })
+      i += 1
+    }, 10_000)
+    return () => clearInterval(timer)
+  }, [product, order])
 
   const baseProductKz = product
     ? product.promoPriceKz && product.promoPriceKz > 0
@@ -362,10 +464,27 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
     'Volta a esta página e envia o comprovativo na área abaixo.',
   ]
 
+  // Cores da faixa (hex validado; cai para o padrão RivoPay se inválido).
+  const stripBg = safeHex(product.countdownBgColor, '#ef233c')
+  const stripFg = safeHex(product.countdownTextColor, '#ffffff')
+
   return (
     <main className="min-h-screen bg-slate-50 px-3 py-5 text-slate-900 [color-scheme:light] sm:py-10">
+      {/* Faixa de countdown acima do checkout: -mx-3 anula o padding do main
+          (largura total) e sticky top-0 mantém a faixa fixa no topo ao rolar. */}
+      {stripActive && stripMsLeft !== null && (
+        <div
+          className="-mx-3 sticky top-0 z-40 py-2.5 text-center text-sm font-semibold"
+          style={{ backgroundColor: stripBg, color: stripFg }}
+          role="timer"
+          aria-live="polite"
+        >
+          <Clock className="mr-1 inline size-4 align-[-2px]" /> A oferta expira em{' '}
+          <span className="font-mono font-black tabular-nums">{fmtStripCountdown(stripMsLeft)}</span>
+        </div>
+      )}
       <div className="mx-auto max-w-xl">
-        <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+        <div id="rivo-checkout-card" className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
           {product.bannerUrl && (
             /* Banner integral: sem altura fixa nem corte — aparece por inteiro na proporcao original. */
             <img src={product.bannerUrl} alt={`Banner de ${product.title}`} className="block w-full" />
@@ -715,9 +834,11 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
             <div className="w-full max-w-md rounded-3xl bg-white p-6 text-center text-slate-900 shadow-2xl">
               <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">Oferta especial</p>
               <h2 id="exit-offer-title" className="mt-2 text-2xl font-bold font-manrope">
-                Espera! Temos uma oferta para ti.
+                {product.exitOfferTitle?.trim() || 'Espera! Temos uma oferta para ti.'}
               </h2>
-              <p className="mt-3 text-sm text-slate-600">Antes de sair, aproveita 50% de desconto nesta compra.</p>
+              <p className="mt-3 text-sm text-slate-600">
+                {product.exitOfferText?.trim() || 'Antes de sair, aproveita 50% de desconto nesta compra.'}
+              </p>
               <div className="my-5 rounded-2xl bg-emerald-50 p-4">
                 <p className="text-sm text-emerald-800">Desconto exclusivo</p>
                 <p className="text-4xl font-black text-emerald-700">50% OFF</p>
@@ -734,6 +855,45 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                 Não, obrigado. Continuar sem desconto.
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Prova social: balões de compra no canto inferior direito (estilo toastr). */}
+        {socialToasts.length > 0 && (
+          <div
+            aria-live="polite"
+            className="pointer-events-none fixed bottom-4 right-4 z-[90] flex w-[min(88vw,340px)] flex-col gap-2"
+          >
+            {socialToasts.map((t) => (
+              <div
+                key={t.id}
+                className="rivo-social-toast pointer-events-auto flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl"
+              >
+                <span
+                  className={`grid size-8 shrink-0 place-items-center rounded-full text-white ${
+                    t.kind === 'purchase' ? 'bg-emerald-500' : 'bg-sky-500'
+                  }`}
+                >
+                  {t.kind === 'purchase' ? <Check className="size-4" /> : <Users className="size-4" />}
+                </span>
+                <p className="min-w-0 text-sm leading-5 text-slate-700">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      document
+                        .getElementById('rivo-checkout-card')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                    }
+                    className="font-bold text-[#ef233c] transition-colors hover:underline"
+                  >
+                    Garanta a sua vaga também!
+                  </button>{' '}
+                  {t.kind === 'purchase'
+                    ? `${t.name} acabou de comprar.`
+                    : `${t.count} pessoas compraram nos últimos 30 minutos.`}
+                </p>
+              </div>
+            ))}
           </div>
         )}
       </div>
