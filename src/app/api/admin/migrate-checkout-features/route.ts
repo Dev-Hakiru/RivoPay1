@@ -33,7 +33,9 @@ const ALTERS = [
 
 // Produto de teste usado apenas para validar as funcionalidades no checkout
 // publico depois do deploy (seed/revert; nada e inserido nem apagado).
-const TEST_PRODUCT_ID = 'smmbhQK2'
+// 'smmbhQK2' e o SLUG do produto; o id real e cmxc5cb010007jn09ao9lmx67 —
+// por isso o WHERE casa por id OU slug.
+const TEST_PRODUCT_WHERE = "id = 'cmxc5cb010007jn09ao9lmx67' OR slug = 'smmbhQK2'"
 
 async function appliedColumns(): Promise<string[]> {
   const rows = await db.$queryRawUnsafe<{ column_name: string }[]>(
@@ -69,13 +71,13 @@ export async function GET(req: Request) {
            "countdownTextColor" = '#fbbf24',
            "countdownEnabled" = true,
            "countdownMinutes" = 15
-         WHERE id = '${TEST_PRODUCT_ID}'`,
+         WHERE ${TEST_PRODUCT_WHERE}`,
       )
       const row = await db.$queryRawUnsafe<
         { exitOfferEnabled: boolean; socialProofEnabled: boolean; countdownBgColor: string | null }[]
       >(
         `SELECT "exitOfferEnabled", "socialProofEnabled", "countdownBgColor"
-           FROM "Product" WHERE id = '${TEST_PRODUCT_ID}'`,
+           FROM "Product" WHERE ${TEST_PRODUCT_WHERE}`,
       )
       return Response.json({ ok: true, action, row: row[0] ?? null })
     }
@@ -90,7 +92,7 @@ export async function GET(req: Request) {
            "socialProofEnabled" = false,
            "countdownBgColor" = NULL,
            "countdownTextColor" = NULL
-         WHERE id = '${TEST_PRODUCT_ID}'`,
+         WHERE ${TEST_PRODUCT_WHERE}`,
       )
       return Response.json({ ok: true, action })
     }
