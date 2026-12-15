@@ -367,7 +367,8 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
       <div className="mx-auto max-w-xl">
         <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
           {product.bannerUrl && (
-            <img src={product.bannerUrl} alt={`Banner de ${product.title}`} className="block max-h-56 w-full object-cover" />
+            /* Banner integral: sem altura fixa nem corte — aparece por inteiro na proporcao original. */
+            <img src={product.bannerUrl} alt={`Banner de ${product.title}`} className="block w-full" />
           )}
 
           <div className="flex items-center justify-center gap-2 bg-slate-900 py-3 text-base font-bold text-white">
@@ -639,6 +640,9 @@ export function CheckoutView({ productId, onHome }: { productId: string; onHome:
                           </span>
                           <span className="text-xs font-bold uppercase tracking-wide text-[#ef233c]">Oferta especial</span>
                           <span className="mt-3 flex gap-3">
+                            {b.imageUrl && (
+                              <img src={b.imageUrl} alt={b.title} className="size-20 shrink-0 rounded-xl object-cover" />
+                            )}
                             <span className="min-w-0 pr-6">
                               <span className="block font-bold uppercase">{b.title}</span>
                               <span className="mt-1 block text-sm text-slate-600">
