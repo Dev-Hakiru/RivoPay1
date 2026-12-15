@@ -1,1 +1,0 @@
-      bumps: product.bumps.map((b) => ({ id: b.id, title: b.title, description: b.description, priceKz: b.priceKz, imageUrl: b.imageUrl })),
