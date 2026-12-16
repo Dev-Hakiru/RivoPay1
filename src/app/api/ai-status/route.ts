@@ -15,18 +15,19 @@ function providerLabel(baseUrl: string, fallbackLabel: string): string {
 export async function GET() {
   const primaryBase = process.env.AI_BASE_URL ?? "";
   const fallbackBase = process.env.AI_FALLBACK_BASE_URL ?? "";
-  const primaryKeys = (process.env.AI_API_KEY ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  const fallbackKeys = (process.env.AI_FALLBACK_API_KEY ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  const primaryModel = (process.env.AI_MODEL ?? "").split(",").map((s) => s.trim()).filter(Boolean)[0] ?? "gemini-3.8-flash";
-  const fallbackModel = (process.env.AI_FALLBACK_MODEL ?? "").split(",").map((s) => s.trim()).filter(Boolean)[0] ?? "";
+  const primaryKeys = (process.env.AI_API_KEY ?? "").split(/[,,\n\r;]+/).map((s) => s.trim()).filter(Boolean);
+  const fallbackKeys = (process.env.AI_FALLBACK_API_KEY ?? "").split(/[,,\n\r;]+/).map((s) => s.trim()).filter(Boolean);
+  const primaryModel = (process.env.AI_MODEL ?? "").split(/[,,\n\r;]+/).map((s) => s.trim()).filter(Boolean)[0] ?? "gemini-3.8-flash";
+  const fallbackModel = (process.env.AI_FALLBACK_MODEL ?? "").split(/[,,\n\r;]+/).map((s) => s.trim()).filter(Boolean)[0] ?? "";
 
   const primaryConfigured = primaryKeys.length > 0;
   const fallbackConfigured = fallbackKeys.length > 0 && fallbackBase.length > 0;
 
   return NextResponse.json({
-    build: "producer-agent-22",
+    build: "producer-agent-24",
     primary: {
       configured: primaryConfigured,
+      keys: primaryKeys.length,
       provider: primaryConfigured
         ? providerLabel(primaryBase, "provider externo (OpenAI-compativel)")
         : "sandbox (glm-4.6v)",
@@ -34,13 +35,14 @@ export async function GET() {
     },
     fallback: {
       configured: fallbackConfigured,
+      keys: fallbackKeys.length,
       provider: fallbackConfigured
         ? providerLabel(fallbackBase, "provider externo (OpenAI-compativel)")
         : null,
       model: fallbackConfigured ? fallbackModel || "mistral-small-latest" : null,
     },
     note: fallbackConfigured
-      ? "Cadeia activa: primario primeiro; em 429/503/timeout a analise salta automaticamente para o fallback."
-      : "Fallback nao configurado: quando o primario esgotar a quota diaria (429) a analise falha. Configura AI_FALLBACK_BASE_URL, AI_FALLBACK_API_KEY e AI_FALLBACK_MODEL no Vercel e faz redeploy.",
+      ? "Cadeia activa: primario primeiro (rotacao automatica entre chaves em 429/401/403); em 503/timeout salta para o fallback."
+      : "Cadeia activa com rotacao de chaves no primario. Sem fallback configurado.",
   });
 }
