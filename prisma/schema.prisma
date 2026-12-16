@@ -34,6 +34,7 @@ model User {
   auditLogs    AuditLog[]
   agentLogs    AgentLog[]
   balanceEvents BalanceEvent[]
+  pushSubscriptions PushSubscription[]
 }
 
 model Session {
@@ -287,4 +288,28 @@ model StoredFileChunk {
   file StoredFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
 
   @@unique([fileId, seq])
+}
+
+// Key-value store for server-side settings that must survive deploys without
+// a manual migration step (ex.: chaves VAPID do Web Push, geradas na 1.a
+// execucao e reutilizadas para sempre).
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+// Dispositivos (browser/PWA instalado) subscritos para receber Web Push de um
+// produtor. Um endpoint por navegador; endpoint e unico — resubscricoes no
+// mesmo dispositivo fazem upsert. Subscricoes mortas (404/410 no envio) sao
+// apagadas automaticamente.
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique // URL FCM/APNS do navegador
+  p256dh    String // chave publica ECDH do cliente (criptografia da payload)
+  auth      String // segredo de autenticacao da payload
+  userAgent String? // diagnostico: que dispositivo criou a subscricao
+  createdAt DateTime @default(now())
 }
