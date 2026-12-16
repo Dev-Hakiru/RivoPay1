@@ -15,6 +15,7 @@ import { dispatchWebhooks } from '@/lib/webhooks'
 import { sendMetaPurchase, sendUtmifyConversion } from '@/lib/tracking'
 import { applyBalanceChange } from '@/lib/balance'
 import { shouldAutoApprove, type ProofAnalysis } from '@/lib/ai'
+import { notifyUser } from '@/lib/notify'
 
 export async function maybeAutoApprove(orderId: string, analysis: ProofAnalysis): Promise<boolean> {
   try {
@@ -70,13 +71,11 @@ export async function maybeAutoApprove(orderId: string, analysis: ProofAnalysis)
       minConfidence: order.seller?.agentMinConfidence ?? 85,
       detected: analysis.detected,
     })
-    await db.notification.create({
-      data: {
-        userId: order.sellerId,
-        title: `Encomenda #${order.number} aprovada automaticamente pela IA`,
-        body: `Comprovativo validado (confianca ${analysis.confidence}%): valor e referencia conferem. ${order.product.title}.`,
-        kind: 'ORDER',
-      },
+    await notifyUser({
+      userId: order.sellerId,
+      title: `Encomenda #${order.number} aprovada automaticamente pela IA`,
+      body: `Comprovativo validado (confianca ${analysis.confidence}%): valor e referencia conferem. ${order.product.title}.`,
+      kind: 'ORDER',
     })
 
     // Saldo: credita o total da venda no produtor.

@@ -5,6 +5,7 @@
 // must not block the main flow (order approvals, AI auto-approval).
 import { db } from '@/lib/db'
 import { kz } from '@/lib/rivo'
+import { notifyUser } from '@/lib/notify'
 
 export type BalanceKind = 'SALE' | 'SALE_REVERT' | 'ADMIN_ADJUST'
 
@@ -40,25 +41,23 @@ export async function applyBalanceChange(params: {
     })
   })
 
-  await db.notification.create({
-    data: {
-      userId: params.userId,
-      title:
-        params.kind === 'SALE'
-          ? `Venda creditada no saldo (${kz(amount)})`
-          : params.kind === 'SALE_REVERT'
-            ? `Saldo ajustado (${kz(amount)})`
-            : amount > 0
-              ? `Saldo adicionado pela equipa RIVO (${kz(amount)})`
-              : `Saldo removido pela equipa RIVO (${kz(amount)})`,
-      body:
-        params.kind === 'SALE'
-          ? `Encomenda #${params.orderNumber ?? ''} aprovada: ${kz(amount)} creditados no teu saldo.${params.note ? ` Produto: ${params.note}.` : ''}`
-          : params.kind === 'SALE_REVERT'
-            ? `A encomenda #${params.orderNumber ?? ''} deixou de estar aprovada: ${kz(amount)} foram retirados do teu saldo.`
-            : `${amount > 0 ? 'Foram adicionados' : 'Foram removidos'} ${kz(Math.abs(amount))} ao teu saldo${params.byAdminName ? ` pela equipa RIVO (${params.byAdminName})` : ''}.${params.note ? ` Motivo: ${params.note}.` : ''}`,
-      kind: 'INFO',
-    },
+  await notifyUser({
+    userId: params.userId,
+    title:
+      params.kind === 'SALE'
+        ? `Venda creditada no saldo (${kz(amount)})`
+        : params.kind === 'SALE_REVERT'
+          ? `Saldo ajustado (${kz(amount)})`
+          : amount > 0
+            ? `Saldo adicionado pela equipa RIVO (${kz(amount)})`
+            : `Saldo removido pela equipa RIVO (${kz(amount)})`,
+    body:
+      params.kind === 'SALE'
+        ? `Encomenda #${params.orderNumber ?? ''} aprovada: ${kz(amount)} creditados no teu saldo.${params.note ? ` Produto: ${params.note}.` : ''}`
+        : params.kind === 'SALE_REVERT'
+          ? `A encomenda #${params.orderNumber ?? ''} deixou de estar aprovada: ${kz(amount)} foram retirados do teu saldo.`
+          : `${amount > 0 ? 'Foram adicionados' : 'Foram removidos'} ${kz(Math.abs(amount))} ao teu saldo${params.byAdminName ? ` pela equipa RIVO (${params.byAdminName})` : ''}.${params.note ? ` Motivo: ${params.note}.` : ''}`,
+    kind: 'INFO',
   })
 
   return event
