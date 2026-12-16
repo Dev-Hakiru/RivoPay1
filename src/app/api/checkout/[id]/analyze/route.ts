@@ -1,11 +1,11 @@
 import { db } from '@/lib/db'
 import { jsonError, handleRouteError } from '@/lib/session'
-import { analyzeProofImage } from '@/lib/ai'
+import { analyzeProofImage, describeAiFailure } from '@/lib/ai'
 import { maybeAutoApprove } from '@/lib/autoapprove'
 import { logAgentAnalysis, logAgentError } from '@/lib/agentlog'
 
-// A analise IA pode levar ate ~25 s (budget do ai.ts); 60 s e o maximo do
-// plano Hobby e da margem para modelos lentos ou free tier congestionado.
+// A analise IA pode levar ate ~50 s (budget do ai.ts com retries); 60 s e o
+// maximo do plano Hobby e da margem para modelos lentos ou free tier congestionado.
 export const maxDuration = 60
 
 type Ctx = { params: Promise<{ id: string }> }
@@ -81,11 +81,12 @@ export async function POST(_req: Request, { params }: Ctx) {
       return Response.json({ ok: true, verdict: analysis.verdict, autoApproved })
     } catch (e) {
       console.error('[rivo:ai]', 'Buyer-triggered proof analysis failed:', e instanceof Error ? e.message : e)
-      // Diagnostic reason for debugging: messages come from our own ai.ts code
-      // paths (or the provider's status line) and never contain credentials.
-      const reason = e instanceof Error ? e.message.slice(0, 220) : 'erro desconhecido'
+      // Mensagem accionavel em portugues para o historico do Agente; o
+      // detalhe tecnico (status do provider, etc.) vem do describeAiFailure.
+      const reason = describeAiFailure(e).slice(0, 220)
       await logAgentError({ sellerId: order.sellerId, orderId: order.id, orderNumber: order.number, reason, durationMs: Date.now() - startedAt })
-      return Response.json({ error: 'A analise por IA falhou neste momento.', reason }, { status: 503 })
+      // O comprador so ve uma mensagem generica: nada de detalhes internos.
+      return Response.json({ error: 'A analise por IA falhou neste momento. O comprovativo fica registado e a analise sera repetida automaticamente; o produtor tambem pode validar manualmente.' }, { status: 503 })
     }
   } catch (err) {
     return handleRouteError(err)

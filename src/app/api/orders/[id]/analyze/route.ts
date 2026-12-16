@@ -1,10 +1,13 @@
 import { db } from '@/lib/db'
 import { requireUser, handleRouteError, jsonError } from '@/lib/session'
-import { analyzeProofImage } from '@/lib/ai'
+import { analyzeProofImage, describeAiFailure } from '@/lib/ai'
 import { maybeAutoApprove } from '@/lib/autoapprove'
 import { logAgentAnalysis, logAgentError } from '@/lib/agentlog'
 
 type Ctx = { params: Promise<{ id: string }> }
+
+// Igual a rota do comprador: o budget de retries do ai.ts chega a ~50 s.
+export const maxDuration = 60
 
 // Manual AI re-analysis of an order's payment proof (seller or admin).
 export async function POST(_req: Request, { params }: Ctx) {
@@ -58,11 +61,11 @@ export async function POST(_req: Request, { params }: Ctx) {
       })
       return Response.json({ ok: true, analysis, autoApproved })
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e)
-      console.error('[rivo:ai]', 'Manual proof analysis failed:', message)
+      const message = describeAiFailure(e)
+      console.error('[rivo:ai]', 'Manual proof analysis failed:', e instanceof Error ? e.message : String(e))
       await logAgentError({ sellerId: order.sellerId, orderId: order.id, orderNumber: order.number, reason: message.slice(0, 220), durationMs: Date.now() - startedAt })
       // 503 (service unavailable) — never 502, which reads as a broken gateway to the user.
-      return jsonError('A analise por IA falhou neste momento. Tenta novamente em segundos.', 503)
+      return jsonError(message, 503)
     }
   } catch (err) {
     return handleRouteError(err)

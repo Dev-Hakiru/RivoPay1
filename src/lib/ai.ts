@@ -125,8 +125,10 @@ async function callCompatVision(
   })
   if (!res.ok) {
     const detail = await res.text().catch(() => '')
-    const err = new Error(`API de visao respondeu ${res.status}: ${detail.slice(0, 240)}`) as Error & { status?: number }
+    const err = new Error(`API de visao respondeu ${res.status}: ${detail.slice(0, 240)}`) as Error & { status?: number; detail?: string }
     err.status = res.status
+    // Detalhe integral (ate 4 KB) para poder extrair retryDelay dos 429.
+    err.detail = detail.slice(0, 4_000)
     throw err
   }
   const json = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> }
@@ -172,8 +174,9 @@ async function callNativePdfVision(
   })
   if (!res.ok) {
     const detail = await res.text().catch(() => '')
-    const err = new Error(`API de visao (PDF nativo) respondeu ${res.status}: ${detail.slice(0, 240)}`) as Error & { status?: number }
+    const err = new Error(`API de visao (PDF nativo) respondeu ${res.status}: ${detail.slice(0, 240)}`) as Error & { status?: number; detail?: string }
     err.status = res.status
+    err.detail = detail.slice(0, 4_000)
     throw err
   }
   const json = (await res.json()) as {
@@ -191,14 +194,32 @@ async function callNativePdfVision(
   return text
 }
 
-// Free tiers congestionam em picos: o Gemini responde 503 UNAVAILABLE
-// ("high demand, spikes are usually temporary") em 1-3 s, ou aceita o pedido
-// e pendura ate o cap. Como uma falha rapida liberta tempo, cada modelo e
-// tentado ATE 3 VEZES com pausa curta entre tentativas — tudo dentro do
-// mesmo budget de 30 s. Fatal (401/403) interrompe tudo; 404 (modelo
-// reformado) passa ao modelo seguinte; 429/5xx/timeout/pausa = repetir.
-const RETRY_PAUSE_MS = 2_500
+// Free tiers congestionam em picos e esgotam quota: o Gemini responde
+// 503 UNAVAILABLE ("high demand"), 429 RESOURCE_EXHAUSTED ("You exceeded
+// your current quota") ou aceita o pedido e pendura ate o cap. Estrategia:
+//   - Budget total de 50 s (AI_BUDGET_MS configuravel, teto 50 s); a rota
+//     declara maxDuration 60 no plano Hobby.
+//   - Cada modelo e tentado ATE 3 VEZES com backoff exponencial (2,5 s,
+//     5 s, 10 s) — resolve 503 transitorios e penduras curtos.
+//   - 429: repetir contra quota esgotada nunca resolve em 2,5 s; so repetir
+//     se a resposta Google trouxer RetryInfo.retryDelay que caiba no budget
+//     (max 25 s); caso contrario saltar logo para o modelo seguinte.
+//   - Fatal (401/403) interrompe tudo; 404/400 (modelo reformado) passa ao
+//     modelo seguinte; 503/5xx/timeout/rede = repetir com backoff.
+const RETRY_PAUSES_MS = [2_500, 5_000, 10_000]
 const MAX_ATTEMPTS_PER_MODEL = 3
+const MAX_RETRY_DELAY_MS = 25_000
+
+// Google 429 inclui "details":[{"@type":"...RetryInfo","retryDelay":"26s"}].
+// O texto veio truncado nos logs anteriores; o detail integral (4 KB) garante
+// que o campo aparece.
+function parseRetryDelayMs(detail: string | undefined): number | null {
+  if (!detail) return null
+  const m = detail.match(/"retryDelay"\s*:\s*"(\d+)s"/i)
+  if (!m) return null
+  const s = Number(m[1])
+  return Number.isFinite(s) && s > 0 ? s * 1_000 : null
+}
 
 function isRetryableAiError(e: unknown): boolean {
   const status = (e as { status?: number }).status
@@ -214,11 +235,10 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
-  // Budget: ~30 s total (configuravel via AI_BUDGET_MS, teto de 30 s). Na
-  // Vercel a rota declara maxDuration 60 (plano Hobby), portanto ha folga.
-  // Cap de 20 s por tentativa: o caminho nativo de PDF responde tipicamente
-  // em poucos segundos; o cap existe para free tiers congestionados.
-  const deadline = Date.now() + Math.max(4_000, Math.min(30_000, Number(process.env.AI_BUDGET_MS) || 30_000))
+  // Budget: 50 s por defeito (teto 50 s; antes era 30 s — os comprovativos
+  // em PDF do BAI demoravam >12 s sob congestao e esgotavam o budget antes
+  // de o 2.o tentativo conseguir responder). A rota declara maxDuration 60.
+  const deadline = Date.now() + Math.max(4_000, Math.min(50_000, Number(process.env.AI_BUDGET_MS) || 50_000))
   let lastError: Error = new Error('Resposta vazia da API de visao.')
   let fatal = false
   const base = (process.env.AI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '')
@@ -229,11 +249,12 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
       const remaining = deadline - Date.now()
       if (remaining < 2_000) break
       const modelsLeft = models.length - mi
-      const perModel = Math.max(2_000, Math.min(20_000, Math.floor(remaining / modelsLeft)))
-      // Primeira tentativa com varios segundos de folga: baixar o cap para
-      // garantir que uma tentativa pendurada nao esgota o budget sem deixar
-      // espaco para a segunda.
-      const cap = attempt === 1 && remaining > 27_000 ? Math.min(perModel, 12_000) : perModel
+      const perModel = Math.max(2_000, Math.min(25_000, Math.floor(remaining / modelsLeft)))
+      // 1.a tentativa com folga: PDFs nativos demoram mais sob congestao
+      // (12 s abortava comprovativos legitimos); imagens respondem tipicamente
+      // em poucos segundos mas o free tier pendura — 15 s cobre ambos.
+      const firstCap = isPdf && isGoogleAi ? 20_000 : 15_000
+      const cap = attempt === 1 ? Math.min(perModel, firstCap) : perModel
       try {
         // PDFs so no caminho nativo quando o endpoint e o Google AI Studio;
         // providers alternativos (OpenRouter, etc.) continuam pela camada
@@ -251,9 +272,26 @@ async function callExternalVision(dataUrl: string, prompt: string, apiKey: strin
         }
         // 404/400 = modelo/formato invalido: nao insistir neste modelo.
         if (!isRetryableAiError(e)) break
-        // Pausa curta e repetir, se ainda houver budget para valer a pena.
-        if (attempt < MAX_ATTEMPTS_PER_MODEL && deadline - Date.now() > RETRY_PAUSE_MS + 2_500) {
-          await new Promise((r) => setTimeout(r, RETRY_PAUSE_MS))
+        if (status === 429) {
+          // Quota esgotada: so repetir quando a resposta indica uma espera
+          // concreta que caiba no budget (ex. "retryDelay":"18s"). Sem isso,
+          // saltar de imediato para o modelo seguinte (quota e por modelo).
+          const wait = parseRetryDelayMs((e as { detail?: string }).detail)
+          if (
+            wait != null &&
+            wait <= MAX_RETRY_DELAY_MS &&
+            attempt < MAX_ATTEMPTS_PER_MODEL &&
+            deadline - Date.now() > wait + 2_500
+          ) {
+            await new Promise((r) => setTimeout(r, wait))
+            continue
+          }
+          break
+        }
+        // Backoff exponencial e repetir, se ainda houver budget.
+        const pause = RETRY_PAUSES_MS[Math.min(attempt - 1, RETRY_PAUSES_MS.length - 1)]
+        if (attempt < MAX_ATTEMPTS_PER_MODEL && deadline - Date.now() > pause + 2_500) {
+          await new Promise((r) => setTimeout(r, pause))
           continue
         }
         break
@@ -328,6 +366,32 @@ export async function analyzeProofImage(dataUrl: string, ctx: ProofContext): Pro
     },
     warnings,
   }
+}
+
+/* ============ Mensagem accionavel para o Historico do Agente ============ */
+
+// As entradas ERROR do historico passam a mostrar uma mensagem em portugues
+// que diz ao produtor O QUE fazer, com o detalhe tecnico original no fim
+// (entre parentesis rectos) para diagnostico.
+export function describeAiFailure(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e)
+  const status = (e as { status?: number }).status
+  if (status === 429) {
+    return 'Limite de utilizacao da API de visao atingido (429). Repetir dentro de 1 minuto; se for limite diario, a analise volta a funcionar amanha ou ao configurar um segundo modelo em AI_MODEL.'
+  }
+  if (status === 503) {
+    return 'Servico de analise sobrecarregado (503 — alta procura no modelo). Foram feitas varias tentativas automaticas; tenta novamente em segundos.'
+  }
+  if (status === 401 || status === 403) {
+    return 'Chave da API de visao invalida ou sem permissao (401/403). Verifica a variavel AI_API_KEY no ambiente de deploy.'
+  }
+  if (status === 400 || status === 404) {
+    return 'Modelo de visao indisponivel ou pedido invalido (400/404). Verifica AI_MODEL no ambiente de deploy.'
+  }
+  if (/timeout|aborted/i.test(raw)) {
+    return 'O servico de analise nao respondeu dentro do tempo limite, mesmo apos varias tentativas automaticas. Tenta analisar novamente — falhas transitorias do free tier resolvem-se em segundos.'
+  }
+  return raw.slice(0, 220)
 }
 
 /* ================= Anti-reuso (hash) ================= */
