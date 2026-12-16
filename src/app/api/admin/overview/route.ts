@@ -10,6 +10,7 @@ import {
 } from '@/lib/session'
 import { dispatchWebhooks, testWebhookById } from '@/lib/webhooks'
 import { applyBalanceChange } from '@/lib/balance'
+import { notifyUser } from '@/lib/notify'
 
 // Big admin overview: sellers, subscriptions, plan revenue, reports, audit logs, webhooks.
 export async function GET() {
@@ -196,13 +197,11 @@ export async function POST(req: Request) {
           : 'STARTER'
       const sub = await activateSubscription(target.id, plan, 30)
       await audit(admin.id, 'subscription.manual_activate', { userId: target.id, plan })
-      await db.notification.create({
-        data: {
-          userId: target.id,
-          title: 'Assinatura activada por 30 dias',
-          body: 'A equipa RIVO activou manualmente a tua assinatura. Boas vendas.',
-          kind: 'SUBSCRIPTION',
-        },
+      await notifyUser({
+        userId: target.id,
+        title: 'Assinatura activada por 30 dias',
+        body: 'A equipa RIVO activou manualmente a tua assinatura. Boas vendas.',
+        kind: 'SUBSCRIPTION',
       })
       return Response.json({ ok: true, subscription: sub })
     }
@@ -223,16 +222,14 @@ export async function POST(req: Request) {
         ? await db.subscription.update({ where: { id: target.subscription.id }, data: subData })
         : await db.subscription.create({ data: { userId: target.id, ...subData } })
       await audit(admin.id, 'subscription.plan_changed', { userId: target.id, plan, days })
-      await db.notification.create({
-        data: {
-          userId: target.id,
-          title: plan === 'TRIAL' ? 'Plano Trial activado pela equipa RIVO' : `Plano ${plan} activado pela equipa RIVO`,
-          body:
-            days >= 36500
-              ? 'A equipa RIVO definiu o teu plano. Validade: ilimitada.'
-              : `A equipa RIVO definiu o teu plano. Validade: ${days} dias.`,
-          kind: 'SUBSCRIPTION',
-        },
+      await notifyUser({
+        userId: target.id,
+        title: plan === 'TRIAL' ? 'Plano Trial activado pela equipa RIVO' : `Plano ${plan} activado pela equipa RIVO`,
+        body:
+          days >= 36500
+            ? 'A equipa RIVO definiu o teu plano. Validade: ilimitada.'
+            : `A equipa RIVO definiu o teu plano. Validade: ${days} dias.`,
+        kind: 'SUBSCRIPTION',
       })
       return Response.json({ ok: true, subscription: sub })
     }
@@ -247,13 +244,11 @@ export async function POST(req: Request) {
       })
       const sub = await activateSubscription(payment.userId, payment.plan, 30)
       await audit(admin.id, 'subscription.payment_approved', { paymentId: payment.id, plan: payment.plan })
-      await db.notification.create({
-        data: {
-          userId: payment.userId,
-          title: 'Pagamento de assinatura aprovado',
-          body: `O teu plano ${payment.plan} esta activo por 30 dias.`,
-          kind: 'SUBSCRIPTION',
-        },
+      await notifyUser({
+        userId: payment.userId,
+        title: 'Pagamento de assinatura aprovado',
+        body: `O teu plano ${payment.plan} esta activo por 30 dias.`,
+        kind: 'SUBSCRIPTION',
       })
 
       // Real webhook dispatch for subscription approvals.

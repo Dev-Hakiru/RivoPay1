@@ -50,6 +50,7 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 import { AgentSection, AgentTeaserCard } from './producer-agent'
+import { PushNotificationsCard } from './push-notifications'
 import { BumpsSection, ProductsSection } from './producer-catalog'
 import { IntegrationsSection, SubscriptionSection } from './producer-integrations'
 import { CustomersSection, ProofsSection, SalesSection, TrackingSection } from './producer-sales'
@@ -212,6 +213,7 @@ export function ProducerApp({ user, onLogout, initialSection }: { user: SessionU
           {section === 'settings' && (
             <div className="space-y-6">
               <ProfilePanel user={user} onUpdated={() => {}} />
+              <PushNotificationsCard />
               <AgentTeaserCard onOpen={() => setSection('agent')} />
               <AccountSummary />
             </div>
