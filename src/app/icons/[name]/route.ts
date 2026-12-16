@@ -2,13 +2,14 @@
 // src/lib/pwa-icons.ts. Mantido como texto no repo: funciona em qualquer
 // deploy (incl. Vercel) sem ficheiros binarios. Cache imutavel — o conteudo
 // dos icones nunca muda para o mesmo nome.
-import { ICON_512_B64, ICON_192_B64, ICON_180_B64 } from '@/lib/pwa-icons'
+import { ICON_512_B64, ICON_192_B64, ICON_MASKABLE_512_B64, ICON_180_B64 } from '@/lib/pwa-icons'
 
 type Ctx = { params: Promise<{ name: string }> }
 
 const ICONS: Record<string, string> = {
   'icon-512.png': ICON_512_B64,
   'icon-192.png': ICON_192_B64,
+  'icon-maskable-512.png': ICON_MASKABLE_512_B64,
   'apple-touch-icon.png': ICON_180_B64,
 }
 
