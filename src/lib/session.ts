@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { randomBytes, scryptSync, timingSafeEqual } from 'crypto'
 import { cookies } from 'next/headers'
+import { notifyUsers } from '@/lib/notify'
 
 export const SESSION_COOKIE = 'rivo_session'
 
@@ -177,7 +178,6 @@ export async function audit(actorId: string | null, action: string, meta?: unkno
 export async function notifyAdmins(title: string, body: string, kind = 'SUBSCRIPTION') {
   const admins = await db.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } })
   if (admins.length === 0) return
-  await db.notification.createMany({
-    data: admins.map((a) => ({ userId: a.id, title, body, kind })),
-  })
+  // Linha in-app + Web Push para todos os dispositivos de cada admin.
+  await notifyUsers(admins.map((a) => ({ userId: a.id, title, body, kind })))
 }

@@ -2,6 +2,7 @@ import { db } from '@/lib/db'
 import { after } from 'next/server'
 import { genReference, jsonError, handleRouteError, getFreshSubscription, RIVO_ENTITY } from '@/lib/session'
 import { dispatchWebhooks } from '@/lib/webhooks'
+import { notifyUser } from '@/lib/notify'
 
 type CheckoutBody = {
   productId?: string
@@ -135,13 +136,11 @@ export async function POST(req: Request) {
     }
     if (!order) return jsonError('Sistema ocupado. Tenta de novo em segundos.', 503)
 
-    await db.notification.create({
-      data: {
-        userId: product.sellerId,
-        title: `Nova encomenda #${order.number}`,
-        body: `${buyerName} registou uma encomenda de ${product.title}. Aguarda comprovativo.`,
-        kind: 'ORDER',
-      },
+    await notifyUser({
+      userId: product.sellerId,
+      title: `Nova encomenda #${order.number}`,
+      body: `${buyerName} registou uma encomenda de ${product.title}. Aguarda comprovativo.`,
+      kind: 'ORDER',
     })
 
     // Notificacao de compra: webhooks do proprio produtor (evento order.created).

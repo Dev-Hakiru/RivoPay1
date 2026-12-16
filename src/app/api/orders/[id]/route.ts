@@ -1,8 +1,9 @@
 import { db } from '@/lib/db'
-import { requireUser, handleRouteError, jsonError, audit, notifyAdmins } from '@/lib/session'
+import { requireUser, handleRouteError, jsonError, audit } from '@/lib/session'
 import { dispatchWebhooks } from '@/lib/webhooks'
 import { sendMetaPurchase, sendUtmifyConversion } from '@/lib/tracking'
 import { applyBalanceChange } from '@/lib/balance'
+import { notifyUser } from '@/lib/notify'
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -69,13 +70,11 @@ export async function PATCH(req: Request, { params }: Ctx) {
         note: order.product.title,
       }).catch((e) => console.error('[rivo:balance]', e))
       if (user.role === 'ADMIN' && order.sellerId !== user.id) {
-        await db.notification.create({
-          data: {
-            userId: order.sellerId,
-            title: `Encomenda #${order.number} aprovada pelo suporte`,
-            body: `O pagamento de ${order.product.title} foi confirmado pela equipa RIVO.`,
-            kind: 'ORDER',
-          },
+        await notifyUser({
+          userId: order.sellerId,
+          title: `Encomenda #${order.number} aprovada pelo suporte`,
+          body: `O pagamento de ${order.product.title} foi confirmado pela equipa RIVO.`,
+          kind: 'ORDER',
         })
       }
 
@@ -163,13 +162,11 @@ export async function PATCH(req: Request, { params }: Ctx) {
       const updated = await db.order.findUnique({ where: { id } })
       await audit(user.id, 'order.rejected', { orderNumber: order.number, reason })
       if (user.role === 'ADMIN' && order.sellerId !== user.id) {
-        await db.notification.create({
-          data: {
-            userId: order.sellerId,
-            title: `Encomenda #${order.number} nao confirmada`,
-            body: reason,
-            kind: 'ORDER',
-          },
+        await notifyUser({
+          userId: order.sellerId,
+          title: `Encomenda #${order.number} nao confirmada`,
+          body: reason,
+          kind: 'ORDER',
         })
       }
       return Response.json({ ok: true, order: updated })

@@ -4,6 +4,7 @@ import { jsonError, handleRouteError } from '@/lib/session'
 import { analyzeProofImage, computeProofHash } from '@/lib/ai'
 import { maybeAutoApprove } from '@/lib/autoapprove'
 import { logAgentAnalysis, logAgentError } from '@/lib/agentlog'
+import { notifyUser } from '@/lib/notify'
 
 const AI_ANALYSIS_PARSE_ERROR = null as unknown
 
@@ -107,13 +108,11 @@ export async function PATCH(req: Request, { params }: Ctx) {
       data: { status: 'PROOF_SENT', proofName, proofUrl, proofHash: computeProofHash(proofUrl), paymentDate },
     })
 
-    await db.notification.create({
-      data: {
-        userId: order.sellerId,
-        title: `Comprovativo recebido #${order.number}`,
-        body: 'O comprador enviou o comprovativo. Confere no extrato e confirma o pagamento.',
-        kind: 'ORDER',
-      },
+    await notifyUser({
+      userId: order.sellerId,
+      title: `Comprovativo recebido #${order.number}`,
+      body: 'O comprador enviou o comprovativo. Confere no extrato e confirma o pagamento.',
+      kind: 'ORDER',
     })
 
     // AI proof analysis: automatic for image AND PDF proofs, never blocks the buyer
