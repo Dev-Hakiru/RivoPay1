@@ -9,6 +9,7 @@ function providerLabel(baseUrl: string, fallbackLabel: string): string {
   if (u.includes("api.mistral.ai")) return "Mistral";
   if (u.includes("openrouter.ai")) return "OpenRouter";
   if (u.includes("api.groq.com")) return "Groq";
+  if (u.includes("api.z.ai") || u.includes("bigmodel.cn")) return "Z.ai (GLM)";
   return fallbackLabel;
 }
 
@@ -24,7 +25,7 @@ export async function GET() {
   const fallbackConfigured = fallbackKeys.length > 0 && fallbackBase.length > 0;
 
   return NextResponse.json({
-    build: "producer-agent-24",
+    build: "producer-agent-26",
     primary: {
       configured: primaryConfigured,
       keys: primaryKeys.length,
