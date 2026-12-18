@@ -380,16 +380,19 @@ async function callExternalVision(dataUrl: string, prompt: string, isPdf: boolea
   let lastError: Error = new Error('Resposta vazia da API de visao.')
   let attemptedAny = false
   let primaryError: (Error & { status?: number; detail?: string }) | null = null
-  for (let pi = 0; pi < providers.length; pi++) {
-    const prov = providers[pi]
-    // Providers sem leitura nativa de PDF (ex.: OpenRouter :free) sao
-    // saltados em pedidos PDF: a camada compat aceita o pedido e pendura.
-    if (isPdf && !prov.isGoogle && !prov.isMistral) continue
+  // Providers sem leitura nativa de PDF (ex.: fallbacks OpenAI-compat como
+  // Z.ai/OpenRouter) saem da cadeia ANTES do loop em pedidos PDF: a camada
+  // compat aceita PDF em image_url e pendura ate timeout, e manter o provider
+  // na lista partia o budget a meio — assim quem le PDFs (Google/Mistral)
+  // recebe o tempo integral em vez de metade.
+  const chain = isPdf ? providers.filter((p) => p.isGoogle || p.isMistral) : providers
+  for (let pi = 0; pi < chain.length; pi++) {
+    const prov = chain[pi]
     const remainingAll = deadline - Date.now()
     if (remainingAll < 2_000) break
     // Fatia do provider: com fallback configurado, o primario nao pode
     // consumir o budget inteiro — divide o tempo restante em partes iguais.
-    const providersLeft = providers.length - pi
+    const providersLeft = chain.length - pi
     const slice = providersLeft > 1 ? Math.max(6_000, Math.floor(remainingAll / providersLeft)) : remainingAll
     const providerDeadline = Date.now() + Math.min(slice, remainingAll)
     for (const key of prov.keys) {
@@ -551,7 +554,7 @@ function parseProofAnalysis(content: string): ProofAnalysis {
 
 // As entradas ERROR do historico passam a mostrar uma mensagem em portugues
 // que diz ao produtor O QUE fazer, com o detalhe tecnico original no fim
-// (entre parentesis rectos) para diagnostico.
+// (entre parenteses rectos) para diagnostico.
 export function describeAiFailure(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e)
   const status = (e as { status?: number }).status
