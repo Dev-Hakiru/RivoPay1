@@ -402,7 +402,22 @@ export async function uploadFileChunked(
   }
 }
 
-export function fileToDataUrl(file: File): Promise<string> {
+export async function fileToDataUrl(file: File): Promise<string> {
+  // PDFs sao rasterizados AQUI (e nao so no chamador) porque o checkout e a
+  // prova de subscricao chamam fileToDataUrl directamente: assim TODAS as
+  // submissoes de comprovativo saem como imagem analisavel por TODOS os
+  // providers da cadeia (Google, Z.ai, ...). PDFs em bruto apenas funcionam
+  // no caminho nativo (Google inline_data / Mistral document_url); na camada
+  // OpenAI-compat penduram ate timeout. Se o render falhar (PDF protegido,
+  // worker CDN inacessivel), envia o PDF original e a analise usa o caminho
+  // nativo — degradacao segura.
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+    try {
+      return await pdfFirstPageToImage(file)
+    } catch {
+      // segue para o caminho bruto abaixo
+    }
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
