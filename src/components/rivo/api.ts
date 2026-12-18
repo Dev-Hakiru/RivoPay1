@@ -238,11 +238,13 @@ export type AdminOverview = {
   }>
   webhooks: Array<{
     id: string
-    plan: string
-    url: string
-    secret: string | null
-    events: string
-    active: boolean
+    webhookId: string
+    event: string
+    status: string
+    statusCode: number | null
+    error: string | null
+    createdAt: string
+    webhook?: { plan: string; url: string }
   }>
   balanceEvents?: BalanceEventRow[]
 }
@@ -433,6 +435,42 @@ export async function imageToNormalizedDataUrl(file: File, maxDim = 1600): Promi
     return canvas.toDataURL('image/jpeg', 0.86)
   } catch {
     return raw
+  }
+}
+
+// Rasteriza a 1.a pagina de um PDF para JPEG com o pdf.js (build legacy,
+// compativel com browsers/telemoveis mais antigos) e devolve um data URL
+// comprimido. Motivo: a cadeia de visao le imagens em TODOS os providers,
+// mas PDFs em bruto apenas no Google (inline_data) e Mistral (document_url) —
+// os fallbacks OpenAI-compat (Z.ai, OpenRouter...) penduram. Com a pagina
+// convertida para imagem, qualquer comprovativo em PDF e analisado por
+// qualquer modelo da cadeia (e o comprador ve a pre-visualizacao como imagem).
+// O worker vem do CDN na MESMA versao do pacote (ver pdfjs-dist no
+// package.json): compativel com qualquer bundler (webpack/turbopack) sem
+// configuracao extra. Se o render falhar (CDN inacessivel, PDF protegido),
+// o chamador envia o PDF bruto e a analise usa o caminho nativo.
+const PDFJS_VERSION = '5.7.284'
+export async function pdfFirstPageToImage(file: File, maxDim = 1600): Promise<string> {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  pdfjs.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/legacy/build/pdf.worker.min.mjs`
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise
+  try {
+    const page = await doc.getPage(1)
+    const base = page.getViewport({ scale: 1 })
+    // A4 (~595x842 pt) fica com ~1.9x; limite de 2.5x para PDFs pequenos.
+    const scale = Math.max(1, Math.min(2.5, maxDim / Math.max(base.width, base.height)))
+    const viewport = page.getViewport({ scale })
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(viewport.width)
+    canvas.height = Math.round(viewport.height)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Canvas indisponivel.')
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    await page.render({ canvasContext: ctx, viewport }).promise
+    return canvas.toDataURL('image/jpeg', 0.9)
+  } finally {
+    void doc.destroy().catch(() => {})
   }
 }
 
